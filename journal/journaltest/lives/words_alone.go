@@ -193,6 +193,11 @@ func (m *wordLife) startOneAlone(v journal.View, l *loose) bool {
 		m.count["a detached child was not let go on alone"]++
 		return false
 	}
+	if m.isLeftBehind(v) { // the order has another child in its place, whose no says nothing of this one
+		for _, c := range m.charges {
+			c.replaced = c.replaced || c.run == v.Run
+		}
+	}
 	m.unclear, m.changed = true, startedAlone // what its parent heard of it is old
 	for back := range m.callsBack {
 		if isBelow(l.path, back) {
@@ -207,6 +212,24 @@ func (m *wordLife) startOneAlone(v journal.View, l *loose) bool {
 		m.count[refundAlone]++
 	case l.way == looseReturns && len(of) == 0:
 		m.count[backAlone]++
+	}
+	return true
+}
+
+// isLeftBehind reports whether an operator replaced the child, or a run above it, by one with a new key.
+func (m *wordLife) isLeftBehind(v journal.View) bool {
+	for !m.leftBehind[v.Run] {
+		if v.Parent == nil {
+			return false
+		}
+		up, err := m.read(v.Parent.Run)
+		if errors.Is(err, journal.ErrNotFound) {
+			return false
+		}
+		if err != nil {
+			m.Fatal(err, m.log)
+		}
+		v = up
 	}
 	return true
 }
