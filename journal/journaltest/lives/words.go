@@ -145,7 +145,7 @@ const allClear = "all is clear and nothing stands"
 func (g WordGroup) Needs(deaths bool) []string {
 	all := slices.Concat(WordStories, g.Stories)
 	if deaths && g.undos {
-		all = append(all, undoCancelled, resetBeside)
+		all = append(all, undoCancelled)
 	}
 	if deaths && g.flies || g.links || g.above || g.undone {
 		all = slices.DeleteFunc(all, func(story string) bool { return story == allClear })
@@ -198,7 +198,6 @@ type wordLife struct {
 	late        *lateFacts                                       // when the children of the first attempt go on, when the seed names it
 	began       string                                           // the path of the body that began last
 	atWork      *flight                                          // the refund that was asked for last
-	isBetween   bool                                             // the undo of now is not the last thing that happens
 	undoReset   bool                                             // an operator started an undo run again
 	parks       bool                                             // each parked child goes on when chance has it
 	leftBehind  map[workflow.RunID]bool                          // the children that a new key replaced
@@ -875,9 +874,7 @@ func (m *wordLife) prune() {
 
 // undoInBetween undoes the order, which may be reset afterwards.
 func (m *wordLife) undoInBetween() {
-	m.isBetween = true
 	res, err := m.runUndo()
-	m.isBetween = false
 	m.say("undo: %v, passed %v, %v", res.Undone, res.Passed, err)
 	if err != nil {
 		m.cancelUndone()
