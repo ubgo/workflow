@@ -126,6 +126,10 @@ const timeoutCase = "~timeout"
 // its case. It is one saved decision, so every later pass runs the same case; the signals
 // that lost stay kept. Its identity is the list of its signals, in order, and whether it
 // has an OnTimeout. The id may repeat in a loop, and each Select decides anew.
+//
+// When several are kept already, as after a time with no worker, it takes the one that was
+// kept first, whatever the order of the cases. A signal kept at the deadline of its OnTimeout
+// or later does not count, however late the pass runs, and stays kept, as with [Wait].
 func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 	var zero R
 	var sources []source
@@ -429,7 +433,7 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // A signal is kept for the next wait of its name, whatever that wait asks about. So when
 // a page shows a person one question, and the run may ask another under the same name
 // before the answer comes, put what was asked into the value, such as the number of the
-// bill, and have the flow wait again when it is another. The example shows it.
+// bill, and have the flow wait again when it is another, as ExampleSend_lateAnswer does.
 //
 // A run that ended refuses the signal with ErrRunEnded, unless it has one with the
 // same DeliveryID already. To address a run by key, start
@@ -463,7 +467,7 @@ func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts 
 //
 // To wait until a date, read the time in a Run with ReadOnly just before, and sleep
 // for the difference. Read it again before the next wait: slow work in between, or
-// a time with no worker, would make that one late. The example of [Timeout] has a helper
+// a time with no worker, would make that one late. ExampleTimeout_untilADate has a helper
 // for a date that fits Sleep, Timeout and OnTimeout.
 func Sleep(ctx Ctx, id string, d time.Duration) error {
 	m, err := resolveCall(ctx, call{id: id, kind: journal.KindSleep})

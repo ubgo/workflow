@@ -174,6 +174,8 @@ drop order-42: not paid in three days
 
 The choice is one saved decision, so a restart never picks another case. A case function gets the flow's `Ctx` and may make saved calls of its own. A signal that lost stays kept: a later wait on `cancelled` would still get it.
 
+After a deploy or an outage the run may find both signals. Then the one that was kept **first** counts, whatever the order of the cases in your code. A payment that was kept on the fourth day does not count, even when no worker ran before that.
+
 A group of children is such a signal too: `workflow.On(group.Done(), …)`. So a flow can [take messages while slow work goes on](../libraries/update.md#while-slow-work-goes-on).
 
 ## Early signals, late signals

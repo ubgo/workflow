@@ -37,8 +37,10 @@ func (f checkFunc) checkOpt(s *checkSettings) { f(s) }
 // signal. When they are used up the wait runs into its deadline. A value that
 // [workflow.Send] refuses, such as a secret, fails the test.
 //
-// A Select gets the first value left for its cases, in the order of the cases. One that
-// only looks, with an OnTimeout of 0 or less, does not wait, and so gets none.
+// A Select is given one value, for the first of its cases that has one left. So in this test
+// the order of the cases says which signal comes first, while a real run takes the one that
+// was kept first. A Select that only looks, with an OnTimeout of 0 or less, does not wait,
+// and so gets none.
 func Answers[T any](sig workflow.Signal[T], values ...T) CheckOption {
 	return checkFunc(func(s *checkSettings) {
 		for _, v := range values {
