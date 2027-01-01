@@ -193,14 +193,14 @@ func printDetail(inv *invocation, d detailJSON) error {
 	return nil
 }
 
-// printNotShown says what else belongs to the run: a charge of an older attempt or of a child is in no
+// printNotShown says what else belongs to the run: a charge of an older attempt or generation, or of a child, is in no
 // line above, and may stand all the same.
 func printNotShown(inv *invocation, d detailJSON) {
 	var parts []string
 	for _, p := range []struct {
 		n         int
 		one, many string
-	}{{d.PastTotal, "older attempt", "older attempts"}, {d.ChildrenTotal, "child run", "child runs"}} {
+	}{{d.PastTotal, "older attempt or generation", "older attempts or generations"}, {d.ChildrenTotal, "child run", "child runs"}} {
 		switch {
 		case p.n == 1:
 			parts = append(parts, "1 "+p.one)

@@ -182,7 +182,7 @@ func TestWhatAnErrorDoesNotKnowIsPrinted(t *testing.T) {
 // A charge of an older attempt or of a child is in no line of the table, and may stand all the same.
 func TestInspectSaysWhatItDoesNotShow(t *testing.T) {
 	for name, c := range map[string]struct{ more, want string }{
-		"older attempts and children": {`,"pastTotal":2,"childrenTotal":3`, "not shown: the calls of 2 older attempts and 3 child runs. What they did may still stand"},
+		"older attempts and children": {`,"pastTotal":2,"childrenTotal":3`, "not shown: the calls of 2 older attempts or generations and 3 child runs. What they did may still stand"},
 		"one child":                   {`,"childrenTotal":1`, "not shown: the calls of 1 child run. What they did may still stand"},
 		"nothing more":                {"", ""},
 	} {

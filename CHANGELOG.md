@@ -146,7 +146,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
-- `cli`, `admin`: `workflow inspect` says how many older attempts and child runs there are whose calls it does not show, since what they did may still stand, and the table of calls says of a compensation what it gives back.
+- `cli`, `admin`: `workflow inspect` says how many older attempts or generations and how many child runs there are whose calls it does not show, since what they did may still stand, and the table of calls says of a compensation what it gives back.
 - A refused reset of a run with both a refund and an undo offered another reset, or a resume, that the undo refuses. It offers the new run alone then. And a reset that is refused for an undo offered one with new keys also when the run above had taken this run's end, which refuses each reset of it alone.
 - The plan of a reset said that what a child did "is done", and asked about it as if nothing had given it back, when the refund named the call at the place that it had in an earlier attempt. It says that it may have been given back.
 - A flow that gave back what its child left, and then returned the error of the child, ended with "not given back: charge#0" as its last word, so a person paid the money back once more. The run adds its own word now: "; given back since: parcel#0", with "(but not all of it)" behind it when a part is left, or its own list with "(it may have been given back)" when nobody knows. It does so at each level, for any code, and however the flow wrapped the text. What a child two levels down left in an earlier attempt has that doubt behind it too, when each run above gave its call back: it was named flatly.

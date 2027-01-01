@@ -272,7 +272,7 @@
 
   function callsTable(calls) {
     return table(['Key', 'Kind', 'Action', 'Status', 'Attempt', 'Tries', 'Error', 'Started', 'Ended'],
-      calls.map((c) => [el('span', { class: 'mono key' }, c.key), c.kind + (c.compensates ? ', to give back ' + c.compensates : ''), c.action || '', [badge(c.status), c.doubt ? el('span', { class: 'err-text small' }, ' ' + c.doubt) : ''], String(c.attempt), c.tries ? String(c.tries) : '',
+      calls.map((c) => [el('span', { class: 'mono key' }, c.key), [c.kind, c.compensates ? [', to give back ', el('span', { class: 'mono key' }, c.compensates)] : ''], c.action || '', [badge(c.status), c.doubt ? el('span', { class: 'err-text small' }, ' ' + c.doubt) : ''], String(c.attempt), c.tries ? String(c.tries) : '',
         errorText(c.error), time(c.started || c.at), time(c.ended)]));
   }
 
