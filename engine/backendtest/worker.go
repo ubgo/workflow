@@ -29,7 +29,8 @@ func stopsClaiming(t *testing.T, h Harness) {
 // taken back into service. It is the case
 // worker/stops-claiming-and-is-taken-back for a backend on its own clock, the
 // one it uses in production: the step runs longer than its lease, so the lease
-// has to be renewed in the store in real time.
+// has to be renewed in the store in real time, and another worker that asks for
+// the run then gets none.
 //
 // Call it from a test beside the one that calls Suite, with an empty backend,
 // since the clock of Suite only moves when a case moves it. It takes some
@@ -42,6 +43,13 @@ func TakeBack(t *testing.T, be backend.Backend) {
 		case <-r.late:
 		case <-time.After(time.Minute):
 			t.Fatal("no renewal of the running step's lease after its first one would have ended")
+		}
+		cs, _, err := be.Claim(t.Context(), backend.ClaimRequest{
+			Node: "third", Max: 1, Lease: takenBackLease, LiveWithin: time.Minute,
+			Flows: map[string]backend.ServedFlow{ref.Flow: {Versions: []backend.ServedVersion{{Version: 1}}}},
+		})
+		if err != nil || len(cs) != 0 {
+			t.Fatalf("another worker claimed %d runs, %v; want none: the lease of the running step was renewed a moment ago", len(cs), err)
 		}
 	}, engine.Lease(takenBackLease))
 }

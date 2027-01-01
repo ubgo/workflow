@@ -63,7 +63,7 @@ func newGroupRig(t *testing.T, h Harness, engines int, defs ...workflow.Definiti
 		r.news.tell()
 	}
 	for i := range engines {
-		e := engine.New(r.be, engine.Poll(5*time.Millisecond), engine.Lease(2*time.Second), engine.Logger(nil), engine.Node("g"+strconv.Itoa(i)), engine.Observe(obs))
+		e := engine.New(r.be, engine.Poll(5*time.Millisecond), engine.Logger(nil), engine.Node("g"+strconv.Itoa(i)), engine.Observe(obs))
 		if i == 0 {
 			r.eng = e
 		}

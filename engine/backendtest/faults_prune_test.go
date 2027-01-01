@@ -29,11 +29,30 @@ var pruneFaults = []fault{
 			return b.Prune(ctx, r)
 		}}
 	}},
-	{"a child goes before its parent", []string{"prune/a-tree-goes-from-its-root", "prune/never-a-child-a-live-run-points-at"}, row(func(r *backend.RunRow) {
-		if r.Parent != nil && r.Status.Ended() { // as a kept key reads once its run is gone
-			r.Instance = ""
+	{"a child goes before its parent", []string{"prune/a-tree-goes-from-its-root", "prune/never-a-child-a-live-run-points-at"}, func(b *memory.Backend) on {
+		gone := map[workflow.RunID]bool{} // each child, and whether Prune took it
+		return on{
+			newRun: func(r *backend.NewRun) {
+				if r.Parent != nil {
+					gone[r.ID] = false
+				}
+			},
+			prune: func(ctx context.Context, r backend.PruneRequest) (int, error) {
+				for id, was := range gone {
+					if !was && status(ctx, b, id).Ended() {
+						gone[id] = true
+						return 1, nil
+					}
+				}
+				return b.Prune(ctx, r)
+			},
+			row: func(r *backend.RunRow) {
+				if gone[r.ID] { // as a kept key reads once its run is gone
+					r.Instance = ""
+				}
+			},
 		}
-	})},
+	}},
 	{"a made run's key is forgotten by its own age", []string{"prune/a-made-runs-key-outlives-its-maker"}, newRun(func(nr *backend.NewRun) { nr.MadeBy = "" })},
 	{"an undo goes before the run it undid", []string{"prune/an-undo-stays-with-the-run-it-undid"}, newRun(func(nr *backend.NewRun) { nr.UndoOf = "" })},
 	{"Prune has no bound", []string{"prune/up-to-n-ended-before-the-cut-off"}, func(b *memory.Backend) on {

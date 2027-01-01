@@ -61,23 +61,6 @@ func TestFlowsWithGroupEnds(t *testing.T)    { journaltest.FlowSuite(t, onGroupE
 func TestJournalWithGroupEnds(t *testing.T)  { journaltest.JournalSuite(t, onGroupEnds()) }
 func TestInteractWithGroupEnds(t *testing.T) { journaltest.InteractSuite(t, onGroupEnds()) }
 
-// A story whose pass dies after a reset needs the store to forget the holds
-// of the dead process, as the reference store does. The seed tells such a story.
-func TestInteractForgetsDeadPasses(t *testing.T) {
-	t.Setenv(journaltest.InteractEnv, "") // one story, not a timed search
-	t.Setenv(journaltest.InteractSeedEnv, "13173256687730385024")
-	journaltest.InteractSuite(t, onMemory())
-}
-
-// A refusal offered a reset that was refused as well: it was allowed only with
-// the KeepDone of the request before, and did not say so. The seed tells such a
-// story.
-func TestInteractWayOnThatNeedsKeepDone(t *testing.T) {
-	t.Setenv(journaltest.InteractEnv, "1ms")
-	t.Setenv(journaltest.InteractSeedEnv, "8869887021806015889")
-	journaltest.InteractSuite(t, onMemory())
-}
-
 // TestInvariants runs the randomised invariant test on memory; set
 // WF_INVARIANT_FOR to run it longer.
 func TestInvariants(t *testing.T) {

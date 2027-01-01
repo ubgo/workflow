@@ -225,7 +225,7 @@ func TestInlineTellsWhatTheStoreWrote(t *testing.T) {
 					})
 					see := func(got *[]string, panicAt int) workflow.Observer {
 						return func(o workflow.Observed) {
-							if o.Record.Key != "" || len(*got) == len(c.want) {
+							if o.Record.Key != "" || c.how == "continue" && len(*got) == len(c.want) {
 								return // a record, or the next generation's pass
 							}
 							s := "kid " + string(o.Status)
@@ -360,5 +360,46 @@ func TestInlinePassOutlivesAnOperatorsLease(t *testing.T) {
 				t.Errorf("after the pass the run is %s, %v; want cancelled", r.Status, err)
 			}
 		})
+	}
+}
+
+// A process that dies in a pass leaves its run held, here right after a reset. Nobody else
+// can take the run until the store forgets the passes of that process (Forget): the next
+// pass goes on then, and the dead one writes nothing more.
+func TestAPassGoesOnWhereADeadOneStood(t *testing.T) {
+	st := memory.New().Inline()
+	calls, during := 0, func() {}
+	fl := workflow.Define("fl", func(ctx workflow.Ctx, v int) (int, error) {
+		during()
+		return workflow.Run(ctx, "a", func(context.Context) (int, error) {
+			if calls++; calls == 1 {
+				return 0, workflow.Permanent(errors.New("no"))
+			}
+			return 7, nil
+		})
+	})
+	run := func(opts ...workflow.InlineOption) (int, error) {
+		return workflow.RunInline(context.Background(), fl, 1, append(opts, workflow.Store(st), workflow.RunIDOf("r1"))...)
+	}
+	if _, err := run(); err == nil {
+		t.Fatal("setting: the first attempt did not fail")
+	}
+	passes := 0
+	during = func() {
+		during = func() {}
+		passes++
+		if _, err := run(); !errors.Is(err, journal.ErrLeaseLost) {
+			t.Errorf("a second pass while the first lives: %v, want ErrLeaseLost", err)
+		}
+		st.(interface{ Forget() }).Forget()
+		if v, err := run(); v != 7 || err != nil {
+			t.Errorf("the next process: %d, %v; want 7", v, err)
+		}
+	}
+	if _, err := run(workflow.ResetFrom("a#0")); !errors.Is(err, journal.ErrLeaseLost) {
+		t.Errorf("the pass that was forgotten: %v, want ErrLeaseLost", err)
+	}
+	if passes != 1 {
+		t.Errorf("setting: %d passes after the reset, want 1", passes)
 	}
 }
