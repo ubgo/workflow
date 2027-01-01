@@ -3,10 +3,12 @@ package admin
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/engine/history"
 	"github.com/ubgo/workflow/journal"
 )
@@ -47,6 +49,15 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		return RunDetail{}, err
 	}
 	d := RunDetail{Run: a.runOf(row)}
+	if row.Parent != nil {
+		stranger, err := a.isStranger(ctx, row)
+		if err != nil {
+			return RunDetail{}, err
+		}
+		if stranger {
+			d.Parent = ""
+		}
+	}
 	if row.Status == workflow.StatusFailed && row.Err != nil {
 		d.failed = row.Err.Call
 	}
@@ -80,6 +91,31 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		}
 	}
 	return d, nil
+}
+
+// isStranger reports whether the run that has the id of row's parent now is a later one, as
+// one may be once the parent is gone. A parent that is only gone is no stranger.
+func (a *Admin) isStranger(ctx context.Context, row backend.RunRow) (bool, error) {
+	up, err := a.eng.Get(ctx, workflow.RunRef{ID: row.Parent.Run})
+	if errors.Is(err, workflow.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if at, ok := journal.ParseAddress(row.Parent.Address); !ok || at.Instance == up.Instance {
+		return false, nil
+	}
+	if ok, _ := a.Supports(OpCalls); !ok {
+		return false, nil
+	}
+	_, err = journal.View{Run: row.ID, Parent: row.Parent}.Above(func(id journal.RunID) (journal.View, error) { // an earlier generation of it may have called
+		return history.Read(ctx, a.eng.Backend(), workflow.RunRef{ID: id})
+	})
+	if errors.Is(err, workflow.ErrNotFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 // maxChildLookups bounds how many children Run reads to find a changed one.

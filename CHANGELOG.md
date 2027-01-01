@@ -139,6 +139,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `recorder`: when the id of a run is used again after the engine pruned that run, a copy of the later run replaces the key, the source, the labels and the input of the first. They stood beside the status of the later one.
+- `admin`: the page of a run no longer links to a later run that has the id of its gone parent.
 - A run whose worker died counted as due since its last pass began to be due, and not since the lease ended. So `Engine.Unserved` and the worker's error line about unserved runs told at once of a long run that a deploy had interrupted, in place of after `UnservedAfter`, when no live worker had its version.
 - A charge that a child made while its refund was at work could read as not given back, and `undo` then gave it back a second time. It took a host whose clock was behind the store's. The store gives the end of a refund its own time now, as it did the start, so nobody is sure of such a charge and a person is asked.
 - A run that fails on a panic or a misuse, or stops as changed, waits for the calls that other branches have at work before it ends. It waited for the grace only. A resume, a reset or the refund of a parent could then come while a call was still at work: a charge was made twice, or not given back. A call without a `Timeout` that never returns now holds such a run until the run's own `Timeout` or a cancel ends it.

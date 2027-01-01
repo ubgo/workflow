@@ -32,7 +32,7 @@ type Run struct {
 	CancelAsked bool               `json:"cancelAsked,omitempty"` // somebody cancelled it while it ran: it ends when its worker sees that
 	WaitingFor  string             `json:"waitingFor,omitempty"`  // what it waits for, in words
 	Records     int                `json:"records"`               // how many calls and kept signals its attempt saved
-	Parent      workflow.RunID     `json:"parent,omitempty"`      // the run whose Call or Spawn started it; blank when the caller may not see it
+	Parent      workflow.RunID     `json:"parent,omitempty"`      // the run whose Call or Spawn started it; blank when the caller may not see it. RunDetail leaves it out when that run is gone and a later one has its id, which a list does not look for
 	// ChangedBy is the child run that stopped this run as changed (the
 	// engine's RunRow.ChangedBy); blank when the caller may not see it.
 	ChangedBy workflow.RunID  `json:"changedBy,omitempty"`
