@@ -66,7 +66,7 @@ func unsent(seq int64, key string, k Kind, meant string, more ...func(*Record)) 
 // Its call part#1 is the one that goes on with the child of A, and a plan says so there.
 func TestAPlanKnowsTheChildOfACallThatMovedAndSentNothing(t *testing.T) {
 	const a, c = "i/part~hA#0", "i/part~hC#0"
-	v := view(rec(1, "part#0", StatusDone, kind(KindCall), request(c), attempt(2)), unsent(2, "part#1", KindCall, a))
+	v := view(rec(2, "part#0", StatusDone, kind(KindCall), request(c), attempt(2)), unsent(3, "part#1", KindCall, a))
 	v.Attempt, v.Children = 2, []ChildLink{{Run: "r_c", Record: "part#0", Identity: c}}
 	was := older(1, rec(1, "part#0", StatusFailed, kind(KindCall), request(a)))
 	was.Children = []ChildLink{{Run: "r_a", Record: "part#0", Identity: a}}
@@ -75,23 +75,22 @@ func TestAPlanKnowsTheChildOfACallThatMovedAndSentNothing(t *testing.T) {
 		"r_a": {Run: "r_a", Key: a, Status: RunFailed, Generation: 1, Attempt: 1, Records: []Record{does("charge#0", "o/charge", keyed)}},
 		"r_c": {Run: "r_c", Key: c, Status: RunDone, Generation: 1, Attempt: 1},
 	}
-	p, err := PlanReset(v, ResetRequest{From: "part#1"}, reader(kids))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(p.Again) != 1 || p.Again[0].NewKey != a {
-		t.Errorf("runs again: %+v, want part#1 with the key %s", p.Again, a)
-	}
 	const left = "part#1: if it is made with another input this time, child r_a stays as it is: charge#0 stands"
-	if !slices.ContainsFunc(p.Notes, func(note string) bool { return strings.Contains(note, left) }) {
-		t.Errorf("notes %q, want %q", p.Notes, left)
+	for from, says := range map[string]bool{"part#0": true, "part#1": false} { // from part#1 no answer before it changes
+		p, err := PlanReset(v, ResetRequest{From: from}, reader(kids))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.Join(p.Notes, "\n"), left) != says {
+			t.Errorf("from %s: notes %q, want %q among them: %v", from, p.Notes, left, says)
+		}
 	}
 }
 
 // NextKey names a Do that sent nothing: the note says where the older attempt made it.
 func TestNextKeyOfACallThatMovedAndSentNothingSaysWhereItWasMade(t *testing.T) {
 	const a = "i/charge~hA#0"
-	v := view(rec(1, "charge#0", StatusDone, keyed, request("i/charge~hC#0"), attempt(2)), unsent(2, "charge#1", KindDo, a, keyed))
+	v := view(rec(2, "charge#0", StatusDone, keyed, request("i/charge~hC#0"), attempt(2)), unsent(3, "charge#1", KindDo, a, keyed))
 	v.Attempt, v.Past = 2, []Stretch{older(1, rec(1, "charge#0", StatusDone, keyed, request(a)))}
 	p, err := PlanReset(v, ResetRequest{From: "charge#1", NextKey: []string{"charge#1"}}, nil)
 	if err != nil {

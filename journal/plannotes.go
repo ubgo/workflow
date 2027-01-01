@@ -649,7 +649,7 @@ func (p *planner) notesOnLeft() (notes []string, err error) {
 				continue
 			}
 			of := p.view.stretchWith(now, r)
-			if !of.hasAnswerBefore(r) {
+			if !of.hasAnswerBefore(r) && !(current && p.hasAnswerBefore(cur)) { // in the order of that attempt, or of this one
 				continue
 			}
 			if old, ok := of.asking(r); ok && old.Key != r.Key { // it has moved, and its child stands under the older place
