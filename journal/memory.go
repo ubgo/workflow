@@ -25,10 +25,9 @@ func (m *MemoryJournal) Put(ctx context.Context, run RunID, lease Lease, recs ..
 	saved := make([]Record, len(recs))
 	for i, r := range recs {
 		var err error
-		if saved[i], err = readBack(r); err != nil {
+		if saved[i], err = readRecord(r); err != nil {
 			return err
 		}
-		saved[i].Input = r.Input // kept apart from the record
 	}
 	return m.Store.Put(ctx, run, lease, saved...)
 }
@@ -47,12 +46,21 @@ func (m *MemoryJournal) Settle(ctx context.Context, lease Lease, set Settlement)
 
 // Deliver implements InlineStore.
 func (m *MemoryJournal) Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error) {
-	saved, err := readBack(sig)
+	saved, err := readRecord(sig)
 	if err != nil {
 		return nil, err
 	}
-	saved.Input = sig.Input
 	return m.Store.Deliver(ctx, run, saved)
+}
+
+// readRecord is readBack for a record. JSON keeps bytes as they are, and they may be
+// megabytes, so its payloads pass by.
+func readRecord(r Record) (Record, error) {
+	canon, in, out := r.Canon, r.Input, r.Output
+	r.Canon, r.Input, r.Output = nil, nil, nil
+	r, err := readBack(r)
+	r.Canon, r.Input, r.Output = canon, in, out
+	return r, err
 }
 
 // readBack is v after it was written as JSON and read.
