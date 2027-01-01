@@ -92,9 +92,9 @@ func CheckGoroutines() Option { return optionFunc(func(o *options) { o.checkGoro
 
 // Observe adds a function that is called after each saved record and each change
 // of a run's status. Use it for metrics, logs and live pages. Several observers
-// all get every notice, in the order they were added. It runs in the goroutine
-// that made the change, so it must be quick: nothing can end it, and one that blocks
-// stops the worker. A panic in it is logged and changes
+// all get every notice, in the order they were added. The worker, or the call
+// of yours that made the change, waits for it, so it must be quick: nothing can end
+// it, and one that blocks stops the worker. A panic in it is logged and changes
 // no run, but one at the notice that a run starts gives that run back, to be
 // tried again after GiveBackDelay. A start in the app's transaction (StartTx, Tx)
 // gives no notice that the run was created, since the transaction may still be
@@ -110,7 +110,9 @@ func Observe(f workflow.Observer) Option {
 // Hook adds functions that run before and after every try of a call that really
 // runs (Do and Run), not of one whose result is already saved. Use it for traces
 // and timings: a Before may add values to the ctx of the try. The first Before
-// runs first, and its After last. A hook cannot refuse or change a call. A panic
+// runs first, and its After last. Each runs on a goroutine of its own, so what belongs
+// to a goroutine, as the labels of a profile do, does not reach the call. A hook cannot
+// refuse or change a call. A panic
 // in it is logged and nothing else happens. Nothing ends a hook that blocks: it holds
 // its run and the slot, so give what it asks for a time of its own.
 func Hook(h ...workflow.Hooks) Option {

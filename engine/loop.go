@@ -31,7 +31,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		// a refusal without the cause: a host that ignores a stop still sees it
 		return hostkit.WhyEnded(context.Cause(ctx), err, workflow.ErrMisuse, workflow.ErrUnsupported, ErrWouldStrand)
 	}
-	ctx, stop := context.WithCancelCause(ctx)
+	ctx, stop := context.WithCancelCause(context.WithValue(ctx, inWorker{}, true))
 	w.mu.Lock()
 	w.stop = stop
 	if w.state.draining { // Drain came before the loop: it found no stop to call

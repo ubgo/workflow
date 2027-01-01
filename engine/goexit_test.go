@@ -96,6 +96,80 @@ func (h exitHandler) Handle(ctx context.Context, rec slog.Record) error {
 	return h.Handler.Handle(ctx, rec)
 }
 
+// exitBackend ends the goroutine in the first call of one of its methods.
+type exitBackend struct {
+	*Backend
+	claim, renew, settle exits
+}
+
+func (b *exitBackend) Claim(ctx context.Context, q backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
+	b.claim.call()
+	return b.Backend.Claim(ctx, q)
+}
+
+func (b *exitBackend) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
+	b.renew.call()
+	return b.Backend.Renew(ctx, run, l, d)
+}
+
+func (b *exitBackend) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
+	b.settle.call()
+	return b.Backend.Settle(ctx, l, s)
+}
+
+// TestABackendThatEndsItsGoroutine: a claim, a renewal and a settle that end their
+// goroutine, one after the other, are each tried again.
+func TestABackendThatEndsItsGoroutine(t *testing.T) {
+	r := newRig(t)
+	be := &exitBackend{Backend: r.be}
+	eng := r.engineOn(be, engine.Lease(600*time.Millisecond), engine.GiveBackDelay(20*time.Millisecond))
+	fl := workflow.Define("slow", func(ctx workflow.Ctx, _ in) (out, error) {
+		return workflow.Run(ctx, "work", func(context.Context) (out, error) {
+			time.Sleep(400 * time.Millisecond) // longer than the third of a lease, when the renewal comes
+			return out{N: 1}, nil
+		})
+	})
+	r.worker(eng, defs(fl))
+	h, err := fl.Start(r.ctx, eng, in{ID: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.soon("the run is done", func() bool { return r.status(h.Ref()) == journal.RunDone })
+	if c, n, s := be.claim.n.Load(), be.renew.n.Load(), be.settle.n.Load(); c < 2 || n < 1 || s < 2 {
+		t.Fatalf("%d claims, %d renewals and %d settles, want two claims, one renewal and two settles at least", c, n, s)
+	}
+}
+
+// TestACodecMayEndTheGoroutineOfTheApp: a Start outside a run calls the codec on the
+// goroutine of its caller, which a codec of a test may end with FailNow.
+func TestACodecMayEndTheGoroutineOfTheApp(t *testing.T) {
+	r := newRig(t, engine.Codec(sealExit{codec.JSON()}))
+	fl := tickFlow("never")
+	ended := make(chan string, 1)
+	go func() {
+		how := "it ended"
+		defer func() {
+			if v := recover(); v != nil {
+				how = "it panicked"
+			}
+			ended <- how
+		}()
+		_, _ = fl.Start(r.ctx, r.eng, in{ID: "a"})
+		how = "Start returned"
+	}()
+	if how := <-ended; how != "it ended" {
+		t.Fatalf("a codec ended the goroutine of its caller: %s", how)
+	}
+}
+
+// sealExit ends the goroutine that seals an input.
+type sealExit struct{ journal.Codec }
+
+func (sealExit) Marshal(context.Context, journal.CodecInfo, any) ([]byte, error) {
+	runtime.Goexit()
+	return nil, nil
+}
+
 // TestHostCodeThatEndsItsGoroutine: whatever code of the app ends its goroutine, its
 // run is done in the end, without waiting for the end of a lease.
 func TestHostCodeThatEndsItsGoroutine(t *testing.T) {
@@ -149,19 +223,32 @@ func TestHostCodeThatEndsItsGoroutine(t *testing.T) {
 				return next(ctx, q)
 			})}, nil
 		},
+		"a start interceptor of a Start in a Run": func(e *exits) ([]engine.Option, []engine.WorkerOption) {
+			return []engine.Option{engine.InterceptStart(func(
+				ctx context.Context, q workflow.StartRequest, next func(context.Context, workflow.StartRequest) (workflow.RunRef, error),
+			) (workflow.RunRef, error) {
+				if q.Flow == "other" {
+					e.call()
+				}
+				return next(ctx, q)
+			})}, nil
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := &exits{}
 			opts, wopts := with(e)
 			r := newRig(t, append(opts, engine.GiveBackDelay(20*time.Millisecond), engine.Lease(time.Minute))...)
-			kid := tickFlow("kid")
+			kid, other := tickFlow("kid"), tickFlow("other")
 			fl := workflow.Define("exits", func(ctx workflow.Ctx, v in) (out, error) {
-				if _, err := workflow.Run(ctx, "one", func(context.Context) (int, error) { return 1, nil }); err != nil {
+				if _, err := workflow.Run(ctx, "one", func(ctx context.Context) (int, error) {
+					_, err := other.Start(ctx, r.eng, v)
+					return 1, err
+				}, workflow.Retry(workflow.RetryPolicy{Attempts: 3, Initial: 10 * time.Millisecond})); err != nil {
 					return out{}, err
 				}
 				return workflow.Call(ctx, "kid", kid, v)
 			}).LimitBy(1, func(in) string { return "acct:7" })
-			r.worker(r.eng, defs(fl, kid), wopts...)
+			r.worker(r.eng, defs(fl, kid, other), wopts...)
 			h := startAll(r, fl, "a")[0]
 			r.soon("the run is done", func() bool { return r.status(h.Ref()) == journal.RunDone })
 			if e.n.Load() == 0 {

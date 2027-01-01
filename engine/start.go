@@ -437,8 +437,9 @@ func (e *Engine) intercepted(
 	}
 	for i := len(e.opt.startIntercept) - 1; i >= 0; i-- {
 		f, inner := e.opt.startIntercept[i], next
-		next = func(ctx context.Context, r workflow.StartRequest) (workflow.RunRef, error) {
-			return f(seal.WithOrigin(ctx, origin), r, inner)
+		next = func(ctx context.Context, r workflow.StartRequest) (ref workflow.RunRef, err error) {
+			apartIn(ctx, func() { ref, err = f(seal.WithOrigin(ctx, origin), r, inner) }) // a Start in a Run is on a goroutine of the pass
+			return ref, err
 		}
 	}
 	return next(ctx, req)

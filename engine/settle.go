@@ -323,7 +323,7 @@ func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []strin
 // panics (a host's Observer), the run is given back first, after the
 // give-back delay so a broken observer does not run it in circles, and the
 // panic is logged: the worker lives on. What the give-back changed is put into
-// end, and not returned: an fn that ends its goroutine returns nothing.
+// end.
 func (p *pass) holding(ctx context.Context, end *passEnd, fn func()) (ok bool) {
 	defer func() {
 		if ok {

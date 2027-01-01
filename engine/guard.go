@@ -24,7 +24,8 @@ import (
 // docs say so); a second entry of an
 // interceptor's next finds the first's result; one that ends its goroutine
 // (runtime.Goexit) is treated as one that panics. Every such call in a worker
-// goroutine goes through guard or apart, and a loop over runs or schedules guards
+// goroutine goes through guard or apart, but for those that answer at once from
+// memory (a Name, the clock), and a loop over runs or schedules guards
 // each of them on its own, so one that panics never stops those behind it.
 
 // errPanicked marks a panic turned into an error.
@@ -53,6 +54,20 @@ func apart(fn func()) {
 	if v != nil {
 		panic(v)
 	}
+}
+
+// inWorker marks the ctx of a worker: what is called with it, the code of a flow too,
+// runs on a goroutine of the library.
+type inWorker struct{}
+
+// apartIn is apart for a call that may also come from the app, on its own goroutine.
+// That one is the app's to end: there fn is called as it is.
+func apartIn(ctx context.Context, fn func()) {
+	if ctx.Value(inWorker{}) == nil {
+		fn()
+		return
+	}
+	apart(fn)
 }
 
 // guard runs fn apart and turns a panic into an error wrapping errPanicked.
@@ -246,7 +261,7 @@ func within(ctx context.Context, d time.Duration, fn func(context.Context) error
 	bctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
 	var err error
-	apart(func() { err = fn(bctx) })
+	apartIn(ctx, func() { err = fn(bctx) })
 	return outOfTime(ctx, bctx, err)
 }
 

@@ -35,6 +35,8 @@ package sqlstore
 //	            the stop of the run, a write that gives back all its slots
 //	            (releaseAll) and passOver.
 //	recheck_at  when it may ask again though the key is full (Admission.AskAgainAt).
+//	timeout_from  what the run's own Timeout counts from, read for recheck_at by the
+//	            refusal of a run beside it. A save.
 //	outside     the slots of that key that were held outside the engine then.
 //	            Both are written and cleared with blocked.
 //	woken       the key whose free slot a claimed run was offered.
