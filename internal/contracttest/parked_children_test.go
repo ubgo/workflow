@@ -8,7 +8,7 @@ import (
 )
 
 // An order whose later generation calls such children too may leave several refunds behind that wait, and no
-// charge. One of them goes on first all the same: the life ends.
+// charge (seed 174), or several charges and no refund (123). One of them goes on all the same: the life ends.
 func TestChildrenLeftBehindGoOn(t *testing.T) {
 	i := slices.IndexFunc(lives.WordGroups, func(g lives.WordGroup) bool { return g.Name == "children that go on after their call" })
 	if i < 0 {
