@@ -268,8 +268,8 @@ func (w *Worker) beat(ctx context.Context) {
 	}
 }
 
-// leaveWithin bounds how long a clean stop waits for a backend that is down, or for a
-// notifier that does not return.
+// leaveWithin bounds how long a clean stop waits for a claim that is on its way, and then
+// for a backend that is down or a notifier that does not return.
 const leaveWithin = 5 * time.Second
 
 // leave ends the worker's use of the backend, once its passes ended: it takes the worker

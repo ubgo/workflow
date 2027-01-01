@@ -417,7 +417,7 @@ func TestAnOfferIsLockedInItsTurn(t *testing.T) {
 
 // TestAMoveLocksItsRunsInOneWalk (Postgres): a damaged run takes no place in a move, so
 // the move reads on, and finds a child of a run it has moved. While it waits for the
-// child it does not hold the parent: the end of the child wants that one next.
+// child it does not hold the parent, which the end of the child wants next.
 func TestAMoveLocksItsRunsInOneWalk(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	parent := r.running(func(nr *backend.NewRun) { nr.ID = "r_2" })
@@ -448,9 +448,9 @@ func TestAMoveLocksItsRunsInOneWalk(t *testing.T) {
 	}
 }
 
-// TestAMoveLeavesLateRunsToTheNextCall (Postgres): a move has begun again for a run it
-// had not locked. A run that came meanwhile does not make it begin once more: beside
-// steady starts it would never end. The next call moves that one.
+// TestAMoveLeavesLateRunsToTheNextCall (Postgres): a run that comes behind the place a
+// move has reached does not make it begin again: beside steady starts it would never end.
+// The next call moves that one.
 func TestAMoveLeavesLateRunsToTheNextCall(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	run := func(id workflow.RunID) backend.NewRun {
@@ -474,7 +474,7 @@ func TestAMoveLeavesLateRunsToTheNextCall(t *testing.T) {
 		done <- answer{n, err}
 	}()
 	r.blocked(1)
-	r.add(run("r_2"), run("r_4")) // the first try finds r_4 after r_3, and the second one r_2 before it
+	r.add(run("r_2"), run("r_4")) // it finds r_4 after r_3, and r_2 is behind it
 	release()
 	a := <-done
 	damagedIs(t, "the first move", a.err, "r_1")

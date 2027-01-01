@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -70,79 +69,79 @@ func (x *sqlTx) ofPin(statuses []string, flow string, pin int, cond, after strin
 	return queryAll(x, scanOne[journal.RunID], q, append(args, n)...)
 }
 
-// MoveMatching implements backend.BulkMover: up to n runs, by id, in one
-// transaction; none for an n of 0 or below. The runs it cannot read are told beside the
-// number, and stop none of the others.
+// moveChunk is how many runs one transaction of MoveMatching moves. It locks each until
+// it commits, running ones too, whose renewals wait for it. On SQLite every write waits.
+const moveChunk = 500
+
+// MoveMatching implements backend.BulkMover: up to n runs, by id, moveChunk to a
+// transaction; none for an n of 0 or below. An error after a part that committed comes with
+// what was moved before it. The runs it cannot read are told beside the number, and stop
+// none of the others.
 func (b *Backend) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
-	if n = backend.UpTo(n); n == 0 {
-		return 0, nil
-	}
-	moved, begun := 0, false
+	n = backend.UpTo(n)
+	total, after := 0, ""
 	var bad damagedRuns
+	for total < n {
+		p, err := b.movePart(ctx, f, version, after, min(moveChunk, n-total))
+		if err != nil {
+			return total, err
+		}
+		total, bad = total+p.n, append(bad, p.bad...)
+		if p.last == "" {
+			break
+		}
+		after = p.last
+	}
+	return total, bad.err()
+}
+
+// movedPart is what movePart did.
+type movedPart struct {
+	n    int         // the runs it moved
+	last string      // the next part begins after this run; "" when none was left
+	bad  damagedRuns // the runs it could not read
+}
+
+// movePart moves the first n runs after an id, in one transaction. One that changed since
+// it was read, and does not fit any more, is passed over.
+func (b *Backend) movePart(ctx context.Context, f backend.MoveFilter, version int, after string, n int) (out movedPart, err error) {
 	statuses, noCalls := unended, ""
 	if f.NoRecords { // MoveFilter.Fits looks at the rest, once the run is locked
 		statuses, noCalls = unendedIdle, " AND calls = 0"
 	}
-	err := b.s.inTx(ctx, func(x *sqlTx) error {
-		moved, bad = 0, nil
-		// A run that changed since it was read is passed over, so read past it.
-		after := ""
-		var passed []journal.RunID
-		for moved < n {
-			ids, err := x.ofPin(statuses, f.Flow, f.Pin, noCalls, after, n-moved)
-			if err != nil {
-				return err
-			}
-			if len(ids) == 0 {
-				if moved == 0 && len(passed) > 0 { // 0 tells the caller that none is left
-					return &relockError{moved: passed}
-				}
-				return nil
-			}
-			// Roots and children of one flow lie at different depths: all are locked in
-			// the lock order first. A second round follows when runs changed since they
-			// were read, or cannot be read. If it finds more, all begins again, once, and
-			// those of both are locked in one walk. What comes later still is left to the
-			// next call: beside steady starts there would be more each time.
-			var late []journal.RunID
-			if len(x.locks.locked) == 0 {
-				err = x.lockFirst(nil, ids)
-			} else if late = x.notLocked(ids); len(late) > 0 && !begun {
-				begun, err = true, &relockError{moved: late}
+	err = b.s.inTx(ctx, func(x *sqlTx) error {
+		out = movedPart{} // the transaction may run again
+		ids, err := x.ofPin(statuses, f.Flow, f.Pin, noCalls, after, n)
+		if err != nil {
+			return err
+		}
+		// Roots and children of one flow lie at different depths: all are locked in the
+		// lock order, before the first is moved.
+		if err := x.lockFirst(nil, ids); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			out.last = string(id)
+			st, err := x.Run(id)
+			if unread := (*unreadableError)(nil); errors.As(err, &unread) {
+				out.bad = append(out.bad, unread)
+				continue
 			}
 			if err != nil {
 				return err
 			}
-			passed = append(passed, late...)
-			for _, id := range ids {
-				after = string(id)
-				if moved == n {
-					break
-				}
-				if slices.Contains(late, id) {
-					continue
-				}
-				st, err := x.Run(id)
-				if unread := (*unreadableError)(nil); errors.As(err, &unread) {
-					bad = append(bad, unread)
-					continue
-				}
-				if err != nil {
-					return err
-				}
-				if st == nil || !f.Fits(st) {
-					continue
-				}
-				if err := x.move(st.Run, version); err != nil {
-					return err
-				}
-				moved++
+			if st == nil || !f.Fits(st) {
+				continue
 			}
+			if err := x.move(id, version); err != nil {
+				return err
+			}
+			out.n++
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return movedPart{}, err
 	}
-	return moved, bad.err()
+	return out, nil
 }

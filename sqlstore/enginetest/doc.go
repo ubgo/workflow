@@ -24,7 +24,7 @@
 //	                                      endedkids keptstart
 //	Resets and giving back                forwardrace refundrace forwardfault seenrace undomark
 //	Prune                                 prune prunekeys prunerace prunesteps pruned_child oldgens
-//	Pauses                                pause pausemark unpause liveparent cancelpages
+//	Pauses, and writes of many runs       pause pausemark unpause liveparent cancelpages moveparts
 //	Schedules and versions                schedulerelease versions checksends
 //	Order of locks                        childlock lockdepth lockorder onewalk apptxlocks samekey
 //	                                      busytop

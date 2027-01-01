@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"time"
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/engine/backend"
@@ -18,7 +19,8 @@ import (
 // ctx, or until Drain has finished, and then returns nil. First it writes the
 // schedules and checks the versions of the runs that wait. When ctx ends,
 // running passes are stopped, and each run is given back for another worker as soon as its
-// calls returned; use Drain to let them finish. It returns after the backend's Notifier
+// calls returned; use Drain to let them finish. A claim that is on its way has five seconds
+// to answer, and the runs it took are given back. It returns after the backend's Notifier
 // has, or about five seconds later when that one hangs. An error of the backend while it works
 // is logged and tried again.
 //
@@ -198,7 +200,9 @@ func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 	sent := w.e.opt.clock.Now()
 	var cs []backend.Claimed
 	var changed []journal.Change
-	err = w.e.backend(ctx, "Claim", func(ctx context.Context) (err error) { cs, changed, err = w.e.be.Claim(ctx, req); return err })
+	actx, done := outlive(ctx, leaveWithin)
+	defer done()
+	err = w.e.backend(actx, "Claim", func(ctx context.Context) (err error) { cs, changed, err = w.e.be.Claim(ctx, req); return err })
 	if err != nil {
 		if ctx.Err() == nil {
 			w.e.logf(slog.LevelWarn, "claim failed", "err", err)
@@ -214,6 +218,22 @@ func (w *Worker) claim(ctx context.Context) (n int, ended bool, err error) {
 		go w.runPass(ctx, c, sent)
 	}
 	return len(cs), len(changed) > 0, err
+}
+
+// outlive is ctx for a claim that is on its way: it goes on for a while after ctx has
+// ended. Cut off while it is saved, a claim may have leased runs that nobody hears of: they
+// would wait until the lease ends, and count as taken by a worker that died. The caller
+// must call done.
+func outlive(ctx context.Context, while time.Duration) (longer context.Context, done func()) {
+	longer, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	off := context.AfterFunc(ctx, func() {
+		select {
+		case <-longer.Done():
+		case <-time.After(while):
+			cancel()
+		}
+	})
+	return longer, func() { off(); cancel() }
 }
 
 // passEnded frees the pass's slot.

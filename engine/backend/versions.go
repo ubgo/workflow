@@ -56,7 +56,10 @@ func (f MoveFilter) Fits(st *journal.RunState) bool {
 type BulkMover interface {
 	// MoveMatching pins up to n runs that match f and have not ended to another
 	// version, each as Mover.Move does, and returns how many. A *DamagedError beside
-	// the number names the runs it could not read, which stay as they are. With
+	// the number names the runs it could not read, which stay as they are. A large n
+	// must not keep the workers from renewing their leases: a store that locks the runs
+	// it moves does so in parts, and an error after the first part comes with the
+	// number of the runs moved so far. With
 	// f.NoRecords an answer of 0 says that no run fits now: one that was running may
 	// park with nothing saved.
 	MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error)

@@ -503,6 +503,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `memory`: a free key names the newest run that had it, also after a reset of an older one; a reset is timed by the clock of the store; a child that `RunInline` started is found by its key, so a second start makes no second run; a run that `RunInline` is at shows no worker. All as on SQL.
 - A flow that returned while the host stopped its worker, beside a `Go` branch that computed for longer than the grace, ended as done without the calls that the branch had yet to make, or stopped as changed when one of them was saved. The run is given back now, and the next pass makes them.
 - An `After` hook heard `Snoozed` of a call that failed for good with `Permanent(Snooze(d))`, and `otel` counted that failure as a snooze. It hears it only when the call runs again.
+- **`MoveMatching` of many runs lets the workers go on.** `sqlstore` moved all of them in one transaction, which kept the running ones from renewing their leases, and on SQLite stopped every worker. It now moves 500 at a time. When it fails after a part, it returns the number moved so far beside the error.
+- **A worker that is stopped while it claims gives those runs back.** The stop could cut the claim off while it was saved. The runs then waited until the lease ended, and counted as taken by a worker that died. The claim now has five seconds to answer.
 
 ## [0.3.0, every module] - not released yet
 
