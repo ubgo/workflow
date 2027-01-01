@@ -257,13 +257,16 @@ func TestLeaseFenceWhileRenewIgnoresItsCtx(t *testing.T) {
 			}
 		})
 	})
-	e1 := engine.New(be, engine.Clock(r.fk), logTo(r.log), engine.Lease(lease))
+	clk := &armed{fakeClock: r.fk, d: lease / 3} // the first pass's keeper, which waits that long for its renewal
+	e1 := engine.New(be, engine.Clock(clk), logTo(r.log), engine.Lease(lease))
 	r.worker(e1, defs(fl), engine.Slots(1))
 	h, err := fl.Start(r.ctx, e1, in{ID: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.eventually("first pass", func() bool { return running.Load() == 1 })
+	// Moved before the keeper waits, the clock would leave its timer late, and the renewal
+	// would never come.
+	r.eventually("the first pass, and its keeper waiting", func() bool { return running.Load() == 1 && clk.set.Load() > 0 })
 	r.fk.Advance(lease / 3)
 	recv(t, renewing, "the renewal that hangs")
 	e2 := r.engine(engine.Lease(lease))
