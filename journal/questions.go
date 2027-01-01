@@ -360,8 +360,8 @@ func (w childWalk) askAbout(run RunID, at string, above compensationClaim) (ques
 		default:
 			q.what = fmt.Sprintf("%s made %s in attempt %d", where, CallName(s.Generations, s.Generation, s.Record.Key), s.Attempt)
 		}
-		if s.UndoBegan {
-			q.what += ", and it " + string(EffectUndoBegan)
+		if !s.Gone && !s.Live {
+			q.what += s.doubt().question()
 		}
 		found.asks = append(found.asks, q)
 		return nil

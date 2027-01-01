@@ -245,7 +245,7 @@ func (p *planner) notesOnDone() (notes []string) {
 			continue
 		case told[id]:
 			if s.Attempt != v.Attempt {
-				olders.add(id, cmp.Or(r.Key, "the body"), s, v.doubtOf(s))
+				olders.add(id, cmp.Or(r.Key, "the body"), s)
 			}
 			continue
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try of its effect did
@@ -263,7 +263,7 @@ func (p *planner) notesOnDone() (notes []string) {
 		if p.raise[request] {
 			n++
 		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, v.stateOf(s), v.madeAgain(s, WithDecline(request, n))))
+		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", cmp.Or(r.Key, "the body"), s.Attempt, s.known(), v.madeAgain(s, WithDecline(request, n))))
 	}
 	return append(notes, olders.notes()...)
 }
@@ -276,9 +276,8 @@ type olderTries struct {
 	attempts map[string][]string
 }
 
-// add counts s, which stands, under id, when it had no key. name is what a note calls it, and
-// doubt is what View.doubtOf says of it.
-func (o *olderTries) add(id, name string, s Stand, doubt string) {
+// add counts s, which stands, under id, when it had no key. name is what a note calls it.
+func (o *olderTries) add(id, name string, s Stand) {
 	if s.sent != "" || !s.happened() || s.Record.Kind == KindCall || s.Record.Kind == KindSpawn {
 		return
 	}
@@ -288,7 +287,7 @@ func (o *olderTries) add(id, name string, s Stand, doubt string) {
 	if o.names[id] == "" {
 		o.ids, o.names[id] = append(o.ids, id), name
 	}
-	o.attempts[id] = append(o.attempts[id], strconv.Itoa(s.Attempt)+doubt)
+	o.attempts[id] = append(o.attempts[id], strconv.Itoa(s.Attempt)+s.doubt().aside())
 }
 
 // notes has a line for each place, with every older attempt that did it.
@@ -441,8 +440,8 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 			continue
 		}
 		if s.Pruned {
-			note := fmt.Sprintf("generation %d of attempt %d was pruned, and something it did stands or may: "+
-				"with the input it had it is asked for under the same keys, and with another, or where it had no key, it is made beside that", s.Generation, s.Attempt)
+			note := fmt.Sprintf("generation %d of attempt %d was pruned, and something it did stands or may%s: "+
+				"with the input it had it is asked for under the same keys, and with another, or where it had no key, it is made beside that", s.Generation, s.Attempt, s.doubt().aside())
 			if s.in.Pruned.Children > 0 {
 				note += ". A child it called may be pruned too: such a call fails, and NextKey with the call of the run it is in makes all of it once more under new keys"
 			}
@@ -456,7 +455,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		id := cmp.Or(s.effect, g.withoutKey(r))
 		if isTold(told, id, s.happened()) {
-			olders.add(id, name, s, v.doubtOf(s))
+			olders.add(id, name, s)
 			continue
 		}
 		told[id] = s.happened()
@@ -464,7 +463,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		if r.Kind != KindSpawn {
 			how = v.madeAgain(s, WithDecline(request, v.Declines[request]))
 		}
-		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, v.stateOf(s), how))
+		notes = append(notes, fmt.Sprintf("%s of attempt %d %s: %s", name, s.Attempt, s.known(), how))
 	}
 	return append(notes, olders.notes()...)
 }
@@ -482,48 +481,6 @@ func (v View) madeAgain(s Stand, next string) string {
 		return later
 	}
 	return "with the input it had it sends the same key, and with another it is made beside this one"
-}
-
-// stateOf says in words how much is known of something that is not known to be given back.
-func (v View) stateOf(s Stand) string {
-	back := v.mayBeGivenBack(s)
-	switch {
-	case s.UndoBegan:
-		return string(EffectUndoBegan)
-	case s.happened() && back:
-		return "is done, and may have been given back"
-	case s.happened():
-		return "is done and stands"
-	case back:
-		return "may have happened, and may have been given back"
-	}
-	return "may have happened"
-}
-
-// doubtWords are what stands behind the name of something in a list of what stands, when it may
-// have been given back: because an undo of it began, or a compensation of it is unsure. "" for
-// neither. Who makes such a list asks doubtOf or Standing.doubt, or a person gives back by hand
-// what is back already.
-func doubtWords(undoBegan, isUnsure bool) string {
-	switch {
-	case undoBegan:
-		return " (an undo of that began: undo.Plan says what came of it)"
-	case isUnsure:
-		return " (it may have been given back)"
-	}
-	return ""
-}
-
-// doubtOf are the doubtWords of something that the run did.
-func (v View) doubtOf(s Stand) string { return doubtWords(s.UndoBegan, v.mayBeGivenBack(s)) }
-
-// doubt are the doubtWords of something that the run or a run below it did.
-func (s Standing) doubt() string { return doubtWords(s.UndoBegan, s.Word == UndoneUnknown) }
-
-// mayBeGivenBack reports whether a compensation speaks of what stands there, and nobody knows
-// whether it did it.
-func (v View) mayBeGivenBack(s Stand) bool {
-	return !s.Body() && v.claimOn(s.Record, *s.in).uncertain
 }
 
 // laterAction says that a later attempt sent the same key with another action than the one
@@ -662,15 +619,15 @@ func (s Standing) madeAgain(told map[string]bool) string {
 			"the call waits for it, and asks again if anything stands. When it ends before the reset is made, your yes covers all that it did: "+
 			"plan again once it has ended", s.Run)
 	case s.Pruned:
-		return fmt.Sprintf("its generation %d was pruned, and what it did is made again under a new key", s.Generation)
+		return fmt.Sprintf("its generation %d was pruned, and what it did%s is made again under a new key", s.Generation, s.doubt().aside())
 	case s.Word == UndoneDone, isTold(told, id, s.happened()):
 		return ""
 	}
 	told[id] = s.happened()
 	if s.happened() {
-		return what + " of it is done" + s.doubt() + ", and is made again under a new key"
+		return what + " of it is done" + s.doubt().aside() + ", and is made again under a new key"
 	}
-	return "nobody knows whether " + what + " of it happened" + s.doubt() + ", and it is made again under a new key"
+	return "nobody knows whether " + what + " of it happened" + s.doubt().aside() + ", and it is made again under a new key"
 }
 
 // notesOnLeft say of each Call and Spawn whose input may change what its children
@@ -860,16 +817,7 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 			name += fmt.Sprintf(" in attempt %d", s.Attempt)
 		}
 		named[name] = true
-		how := " stands"
-		switch {
-		case s.Word == UndoneUnknown:
-			how = " may have been given back"
-		case s.UndoBegan:
-			how = " " + string(EffectUndoBegan)
-		case !s.happened():
-			how = " may stand"
-		}
-		out = append(out, name+how)
+		out = append(out, name+" "+string(s.state()))
 		return nil
 	}}.run(l.Run, "", above, !l.Detached)
 	out = append(live, out...)

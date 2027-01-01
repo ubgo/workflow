@@ -29,7 +29,7 @@ func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, 
 			continue
 		}
 		known[r.Key], sure[r.Key] = true, sure[r.Key] || x.happened()
-		doubt[r.Key] = cmp.Or(doubt[r.Key], v.doubtOf(x))
+		doubt[r.Key] = cmp.Or(doubt[r.Key], x.doubt().aside())
 	}
 	var failed, waits, stands []string // waits: failed calls after the last that stands, so far
 	for n, r := range calls[i:] {

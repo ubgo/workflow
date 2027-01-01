@@ -9,7 +9,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal`: `View.AskedAgain` names the calls of later attempts that may be the same work as what a pruned attempt did.
 - A reset does only what was seen. `journal.ResetPlan.Mark` stands for all that a plan showed, and `journal.ResetRequest.Seen` takes it back: when the run or one of its children has changed since, the reset returns `journal.ErrPlanChanged` and changes nothing. A child could charge between the plan and the reset, and was charged for again without a question.
 - `undo`: `PlannedEffect.Stuck` says that `Run` would stop at an effect, since its undo run was cancelled or stopped as changed before it gave it back, and what to do.
-- `journal`: `StoodCall.UndoBegan` says that an undo of an earlier call began, and the error of a refused call without a key says it too.
+- `journal`: `StoodCall.Doubt` says why an earlier call may be given back already: a refund of it that nobody knows the end of (`journal.DoubtRefund`), or an undo that began (`journal.DoubtUndo`). The error of a refused call without a key says it too.
 - `undo`: `Plan` returns what it can tell beside `ErrNotCovered`, and `Preview.NotCovered` names what is not covered, with the reason. The preview was empty, also after an undo with `Skip`, and a page that fell back to `journal.Standings` showed refunded money as standing.
 - `undo`: `Preview.Mark` and the option `Seen` do the same for `Run`.
 - `journal`: `OwedCall` has the `Kind`, the `Action` and `Keyed` of the call that has to be made again.
@@ -146,6 +146,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- The error of a failed run said flatly "not given back: charge#0" of a charge whose refund got no answer, and of one that its child was refused to give back while the run above gave back the child. A person who read it paid the money back once more. Behind the name stands "(it may have been given back)" now, also for a call whose child did not tell how it ended and for a deleted history. The notes of a reset, its questions and the refusal of a call without a key say the same, from one place.
+- `undo` said to reset a run from a call of which nobody knows whether it happened, also when the run was cancelled, which no reset takes. It says so only where a reset is taken.
 - The error of a call says once what an earlier attempt did. It said it twice when nothing could be sent until the `Until` of its policy was over.
 - A call that sends one signal to several runs, and is made again, sends it once to each of them, in whatever order it comes to them and when one of them is no longer on its list. The same holds for the first signal of several starts (`WithSignal`). The id of a send without a `DeliveryID` did not name its run, so a run could keep the same signal twice. The ids of such sends change with this: a call that is between two tries while you deploy can send once more.
 - `engine`: a `Start` with `Key` and `WithSignal` whose key names a run already seals the signal for that run. It sealed it for a run that was never made, so a codec of your own that binds to `CodecInfo.Run` or to the labels could not open it, and the run stopped after the caller had heard that all was well. `codec.Encrypted` was not hit.

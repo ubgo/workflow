@@ -319,8 +319,11 @@ func howItStood(r journal.Record, found *journal.StoodCall) string {
 		how += " with action " + found.Action
 	}
 	since := ""
-	if found.UndoBegan {
+	switch found.Doubt {
+	case journal.DoubtUndo:
 		since = "; an undo of that began since (undo.Plan says what came of it)"
+	case journal.DoubtRefund:
+		since = "; that may have been given back since"
 	}
 	switch {
 	case found.Done:

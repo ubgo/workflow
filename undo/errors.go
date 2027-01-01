@@ -104,7 +104,7 @@ const byHand = "look at the provider, give back by hand what still stands, and t
 
 // notAgain is what to leave alone after that: Skip marks nothing, so nobody stops a resume
 // that builds on what a person gave back.
-const notAgain = "If you gave it back, do not resume this run: start a new one, or reset with NextKey"
+const notAgain = "If you gave it back, do not resume this run: start a new one, or, unless it was cancelled, reset with NextKey"
 
 // onlyTheRest is byHand for what may be one thing with an effect that has a name of its own.
 const onlyTheRest = "give back by hand only what is none of that, and then pass the name of this generation to undo.Skip. " +

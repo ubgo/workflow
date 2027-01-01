@@ -48,7 +48,7 @@ type Stand struct {
 	sent       string   // the key it was asked for under, "" when nothing matches it
 	effect     string   // the same with the action that sent it (Stretch.effectKey)
 	doneBefore bool     // nobody knows what this try did, and an older one of the same effect is done and stands
-	word       word     // what the compensations did of it, as withWords found
+	word       word     // what the compensations did of it, all tries of one effect joined. Stands asks those of the run, and withWords those above it too
 }
 
 // isOf reports whether the generation with that instance id did it. A number is not
@@ -96,7 +96,9 @@ func (v View) Stands() []Stand {
 		at := Stand{Generation: s.Generation, Attempt: s.Attempt, in: &all[i]}
 		if s.Pruned != nil {
 			if s.Pruned.Stood {
-				at.Pruned, at.GivenBack = true, s.Pruned.NothingLeft
+				if at.Pruned, at.GivenBack = true, s.Pruned.NothingLeft; at.GivenBack {
+					at.word.state = UndoneDone
+				}
 				out = append(out, at)
 			}
 			continue
@@ -108,7 +110,8 @@ func (v View) Stands() []Stand {
 				continue
 			}
 			x := at
-			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
+			x.Record, x.Done, x.word = r, r.Status == StatusDone, v.claimOn(r, s).word()
+			x.GivenBack = x.word.state == UndoneDone
 			x.UndoBegan = v.undoBegan(r.Request, s.SentKey(r), s.Attempt)
 			if r.hasMatchedKey() {
 				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
@@ -138,6 +141,7 @@ func (v View) Stands() []Stand {
 		}
 		out[i].doneBefore = !x.Done && x.effect != "" && done[x.effect]
 	}
+	joinWords(out)
 	return out
 }
 
@@ -550,21 +554,35 @@ type word struct {
 // the same again after that, and nobody knows whether the provider still knew the key.
 // Each body has its own word, since a body may work under no key at all.
 func withWords(stands []Stand, claim func(Stand) compensationClaim) []Stand {
-	out, joined := slices.Clone(stands), map[string]word{}
+	out := slices.Clone(stands)
 	for i, s := range out {
-		var own word
-		switch c := claim(s); {
-		case s.Pruned && s.GivenBack:
-			own.state = UndoneDone
-		case c.uncertain:
-			own = word{UndoneUnknown, c.by}
-		case c.made:
-			own = word{UndoneDone, c.by}
+		if out[i].word = claim(s).word(); s.Pruned && s.GivenBack {
+			out[i].word = word{state: UndoneDone}
 		}
-		out[i].word = own
+	}
+	joinWords(out)
+	return out
+}
+
+// word is what the claim says of an effect.
+func (w compensationClaim) word() word {
+	switch {
+	case w.uncertain:
+		return word{UndoneUnknown, w.by}
+	case w.made:
+		return word{UndoneDone, w.by}
+	}
+	return word{}
+}
+
+// joinWords gives all tries of one effect one word, in place.
+func joinWords(stands []Stand) {
+	joined := map[string]word{}
+	for _, s := range stands {
 		if s.effect == "" || s.Body() {
 			continue
 		}
+		own := s.word
 		newer, known := joined[s.effect]
 		switch {
 		case !known || own.state == UndoneUnknown && newer.state != UndoneUnknown:
@@ -573,12 +591,11 @@ func withWords(stands []Stand, claim func(Stand) compensationClaim) []Stand {
 			joined[s.effect] = word{UndoneUnknown, own.by}
 		}
 	}
-	for i, s := range out {
+	for i, s := range stands {
 		if w, ok := joined[s.effect]; ok && !s.Body() {
-			out[i].word = w
+			stands[i].word = w
 		}
 	}
-	return out
 }
 
 // claimBelow is the claim on what call r of stretch s did, when above is the

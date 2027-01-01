@@ -1,6 +1,7 @@
 package journal
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -181,33 +182,56 @@ func (st *RunState) sayWhatIsLeft() {
 	st.Err = &err
 }
 
+// leftName is the name of something that is left.
+type leftName struct {
+	text  string // as a person reads it, without the doubt
+	same  string // what makes it one with another: calls of a child have one name in each attempt
+	aside string // the words of its doubt (Doubt.aside)
+}
+
+// namesIn are the names of what x left: its own, or those that its child told of.
+func (v View) namesIn(x remains) (out []leftName) {
+	generations, older := v.highestGeneration(), v.attemptBefore(x.Stand)
+	add := func(name func(older int) string, aside string) {
+		n := leftName{text: name(older), same: name(older), aside: aside}
+		if x.Record.Kind == KindCall || x.Record.Kind == KindSpawn {
+			n.same = name(0)
+		}
+		out = append(out, n)
+	}
+	if len(x.below) == 0 {
+		add(func(older int) string { return x.name(generations, older) }, x.doubt().aside())
+	}
+	for _, told := range x.below {
+		name, aside := cutAside(told)
+		add(func(older int) string {
+			return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + name
+		}, aside)
+	}
+	return out
+}
+
 // namesOf name the first few things, and count the others, those too that a child left and
 // did not name. Two attempts may have left the same runs under one name, as a Spawn that was
-// made again does: that is said once, and what the second one did not name is not counted. So
-// there are at least so many more. Two calls with an effect of their own are two things.
+// made again does: that is said once, with the doubt about either, and what the second one did
+// not name is not counted. So there are at least so many more. Two calls with an effect of
+// their own are two things.
 func (v View) namesOf(left []remains) (names []string, more int) {
-	generations := v.highestGeneration()
-	said, things := map[string]bool{}, 0
-	for _, x := range left {
-		older := v.attemptBefore(x.Stand)
+	said, things, asides := map[string]bool{}, 0, map[string]string{}
+	all := make([][]leftName, len(left))
+	for i, x := range left {
+		all[i] = v.namesIn(x)
+		for _, n := range all[i] {
+			asides[n.same] = cmp.Or(asides[n.same], n.aside)
+		}
+	}
+	for i, x := range left {
 		var of []string
-		note := func(name func(older int) string) {
-			once := name(older)
-			if x.Record.Kind == KindCall || x.Record.Kind == KindSpawn {
-				once = name(0)
+		for _, n := range all[i] {
+			if !said[n.same] {
+				said[n.same] = true
+				of = append(of, n.text+asides[n.same])
 			}
-			if !said[once] {
-				said[once] = true
-				of = append(of, name(older))
-			}
-		}
-		if len(x.below) == 0 {
-			note(func(older int) string { return x.words(generations, older) })
-		}
-		for _, name := range x.below {
-			note(func(older int) string {
-				return ofAttempt(CallName(generations, x.Generation, x.Record.Key), older) + "/" + name
-			})
 		}
 		switch {
 		case len(of) == 0:
@@ -239,9 +263,10 @@ func ofAttempt(name string, older int) string {
 	return fmt.Sprintf("%s of attempt %d", name, older)
 }
 
-// words name the thing for a person who reads that it was not given back. An older attempt,
-// 0 for none, is named: the call of that name in the newest one may have been given back.
-func (s Stand) words(generations, older int) string {
+// name is the thing for a person who reads that it was not given back, without its doubt. An
+// older attempt, 0 for none, is named: the call of that name in the newest one may have been
+// given back.
+func (s Stand) name(generations, older int) string {
 	what := CallName(generations, s.Generation, s.Record.Key)
 	switch {
 	case s.Pruned:
@@ -254,9 +279,7 @@ func (s Stand) words(generations, older int) string {
 	case s.Record.wentOn:
 		what += " (a run below it was started again alone since: undo.Plan says what stands)"
 	case !s.happened():
-		what += " (nobody knows whether it was done)" + doubtWords(s.UndoBegan, false)
-	default:
-		what += doubtWords(s.UndoBegan, false)
+		what += " (nobody knows whether it was done)"
 	}
 	return what
 }

@@ -263,7 +263,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		w.noteGivenBack(path, r.Action, covered)
 	case r.Status != journal.StatusDone:
 		out := byHand
-		if r.Keyed && r.oldAttempt == 0 { // without a key, asking again could do it twice
+		if r.Keyed && r.oldAttempt == 0 && w.takesReset(r.Key) { // without a key, asking again could do it twice
 			out = "reset the run from there, so that it asks again under the same key, or " + byHand
 		}
 		return w.refuseEffect(r, r.Action+", "+string(r.Status)+": nobody knows whether it happened", out)
@@ -285,6 +285,13 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
 	}
 	return nil
+}
+
+// takesReset reports whether the run takes a reset from that call: a cancelled one takes none,
+// nor does one that only goes forward.
+func (w *runPlanner) takesReset(call string) bool {
+	_, err := journal.PlanReset(w.view, journal.ResetRequest{From: call}, w.read)
+	return err == nil
 }
 
 // refusedOf says which compensation in the run's own flow was refused for effect r, ""

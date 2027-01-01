@@ -101,16 +101,8 @@ func (v View) effects(top RunID, read ReadRun) ([]Effect, error) {
 			return nil
 		case s.Live:
 			e.State = EffectRuns
-		case s.Word == UndoneDone:
-			e.State = EffectGivenBack
-		case s.Word == UndoneUnknown:
-			e.State = EffectMayBeGivenBack
-		case s.UndoBegan:
-			e.State = EffectUndoBegan
-		case s.Done:
-			e.State = EffectStands
 		default:
-			e.State = EffectMayStand
+			e.State = s.state()
 		}
 		switch {
 		case s.Gone, s.Live:
