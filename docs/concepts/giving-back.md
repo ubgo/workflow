@@ -179,7 +179,7 @@ Each rule below is right, and some of them are wrong beside each other. So look 
 | to spare a bank that is down | let the tries wait, or pause the flow for less than the `Until` | **a pause that is longer**. When it is lifted, each call that had its first try before fails without another one |
 | somebody hears of a refund that does not get through | an [`engine.Hook`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Hook) whose `After` tells your team at the tenth try, and at a clear no | **a long `Until` alone**. Such a run is `waiting`, not `failed`, for weeks. With branches, even a clear no is returned only when the slowest has ended |
 | `undo.Run` from a flow of its own | a `Retry` of an hour | **a `Retry` of weeks**. When `undo` needs a person, it says so at each try, and nobody reads it until the last one |
-| a new run for the same order | cancel the old one, and take another key, such as `order-45/2` | **the same key with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)**. A cancelled run keeps it, so `Start` returns `ErrExists` with that run, which looks as if all were well |
+| a new run for the same order | [clear up each unknown call](../libraries/undo.md#before-you-undo) of the old one, since a cancelled run takes no reset. Then cancel it, and take another key, such as `order-45/2` | **the same key with [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey)**. A cancelled run keeps it, so `Start` returns `ErrExists` with that run, which looks as if all were well |
 
 ### A run that is cancelled gives nothing back
 
@@ -188,7 +188,7 @@ A cancel stops a run where it is, and no line of it runs any more. It does not m
 ## Pitfalls
 
 - **An undo with no link.** The run does not know that the money went back. A reset from the courier is allowed, and the lamp is free.
-- **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. A charge can land after its refund too, when its try ran out of time: the refund must also stop it, say by the order's id. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
+- **An undo after an unknown failure.** A courier whose reply was lost may be on its way, and the refund would make its parcel a present. A charge can land after its refund too, when its try ran out of time: the refund must also stop it, say by the order's id. After a `NextKey` two charges have that id: refund by the receipt, or name the old one in `undo.Skip`. Where that matters, undo only when [`IsPermanent`](https://pkg.go.dev/github.com/ubgo/workflow#IsPermanent)`(err)` says that nothing was done, and otherwise return the error. [The payment guide](../guides/payment-provider.md#the-refund) shows it.
 - **An undo that fails.** The money is still owed. Give it a `Retry` by the second line of the table, and join the errors.
 
 ## Next
