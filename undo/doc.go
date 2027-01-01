@@ -94,9 +94,9 @@
 // ends well, before you start a new run or reset. A store of your own that does not know
 // journal.BeginRequest.Undone gets ErrMisuse, and nothing is undone.
 //
-// Since the run is not changed, its error and its page in package admin go on to say
-// that the charge stands, and so does journal.Standings. Ask [Plan] before you give
-// anything back by hand.
+// The calls of the run stay as they are: its error and its page in package admin go on to
+// show the charge as done. The page and journal.Standings say that an undo began, and not
+// what came of it. Ask [Plan] before you give anything back by hand.
 //
 // # Encrypted payloads and limits
 //

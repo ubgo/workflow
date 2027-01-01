@@ -32,8 +32,8 @@ type PlannedEffect struct {
 // and those below it did so far is in journal.Standings.
 //
 // For a run that has stopped, Plan is the one answer to "what of it still stands": Undone says
-// what an earlier Run gave back. journal.Standings, the run's own error, the plan of a reset
-// and the pages of package admin do not know of it, and tell of such an effect as standing.
+// what an earlier Run gave back. journal.Standings, the plan of a reset and the pages of
+// package admin say at most that an undo began, and the run's own error not even that.
 func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Preview, error) {
 	p, _, err := prepare(ctx, store, target, actions, opts)
 	if err != nil {

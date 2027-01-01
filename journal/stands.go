@@ -30,7 +30,7 @@ type Stand struct {
 	// doubt. One that was refused does not count, so it says nothing of a part. Of a
 	// pruned generation: nothing of it was left when it was pruned. It speaks for this try
 	// alone, by the compensations of its own run; Standing.Word speaks for the whole effect.
-	// It is false for what package undo gave back: see Standings.
+	// What package undo gave back it does not say: see UndoBegan.
 	GivenBack bool
 	// Reached: a later attempt sent the same request again under the same key with the
 	// same action, and did it or may have, so it speaks for this one, or it ran the same body
@@ -81,7 +81,7 @@ func (s Stand) happened() bool { return s.Done || s.doneBefore }
 // Stands lists what of this run stands or may, the newest attempt first. A run below is
 // not looked into: the record of the call that started it is listed, unless the child told
 // that nothing of it does, or it is a Spawn of no items. For a list of what is to give back, pass over those with
-// GivenBack or Reached. What package undo gave back is listed as if it stood: see Standings.
+// GivenBack or Reached. Of one with UndoBegan only undo.Plan knows whether it still stands.
 func (v View) Stands() []Stand {
 	v = v.withUndone()
 	var out []Stand
@@ -288,9 +288,9 @@ type Standing struct {
 // Standings calls yield for all that stands or may in the run and in every run
 // below it, the run's own first.
 //
-// It does not know of package undo: what undo.Run gave back is yielded as standing, without a
-// Word. Who shows that to a person as money still held has it given back twice. So for a run
-// that has stopped ask undo.Plan, whose PlannedEffect.Undone says it.
+// What undo.Run was to give back is yielded too, without a Word and with UndoBegan: the run
+// does not know what came of it. Who shows that to a person as money still held has it given
+// back twice. So for a run that has stopped ask undo.Plan, whose PlannedEffect.Undone says it.
 //
 // A compensation of a call covers what the last
 // attempt of its child did, in every generation, and what the last attempt of

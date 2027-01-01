@@ -11,8 +11,8 @@ import (
 	"github.com/ubgo/workflow/undo"
 )
 
-// An undo does not change the run: the list of what stands and the run's error go on to name
-// what it gave back, as their docs say, and Plan is the one that says it is undone.
+// An undo leaves the calls of the run as they are: the run's error goes on to name what it gave
+// back, the list of what stands says only that an undo began, and Plan says that it is undone.
 func TestOnlyPlanKnowsOfAnUndo(t *testing.T) {
 	ctx := context.Background()
 	b := &book{}
@@ -38,7 +38,7 @@ func TestOnlyPlanKnowsOfAnUndo(t *testing.T) {
 		standing = append(standing, s)
 		return nil
 	})
-	if err != nil || len(standing) != 1 || standing[0].Record.Key != "charge#0" || standing[0].Word != "" || standing[0].GivenBack {
+	if err != nil || len(standing) != 1 || standing[0].Record.Key != "charge#0" || standing[0].Word != "" || standing[0].GivenBack || !standing[0].UndoBegan {
 		t.Errorf("what stands: %+v %v", standing, err)
 	}
 	v, err := store.View(ctx, "r")

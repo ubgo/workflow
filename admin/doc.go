@@ -12,9 +12,9 @@
 // workflow.ErrNotFound, and a request that makes no sense is
 // workflow.ErrMisuse.
 //
-// Admin does not know of package undo. What undo.Run gave back is shown as done, and
-// stays in the text of the run's error. For a run that has stopped ask undo.Plan, in
-// the program that has the actions.
+// The page of a run says when an undo of it began (RunDetail.UndoBegan), and not what came
+// of it: what undo.Run gave back is still shown as done, and stays in the text of the run's
+// error. For a run that has stopped ask undo.Plan, in the program that has the actions.
 //
 // # The API and the page
 //
