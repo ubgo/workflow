@@ -114,3 +114,37 @@ func TestEachLevelSaysWhatItGaveBack(t *testing.T) {
 		t.Errorf("the saved error is %+v, %v, want %q at the end", v.Err, err, want)
 	}
 }
+
+// A refund gives back what a child left, but for one thing: the child's own refund of that got no
+// answer. The child's list names both, so the order has to say that the other one is back.
+func TestARefundOfAllButOneThingIsSaid(t *testing.T) {
+	ctx, store := context.Background(), newStore()
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "hold", act{name: "hold", keyed: true}, in); err != nil {
+			return "", err
+		}
+		hold, _ := workflow.LastCall(ctx)
+		noReply := func(string) error { return errors.New("no reply") }
+		_, _ = workflow.Do(workflow.Compensating(ctx, hold), "release", act{name: "release", keyed: true, fail: noReply}, in)
+		if _, err := workflow.Do(ctx, "charge", act{name: "charge", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "parcel", parcel, in)
+		sent, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, sent), "refund", act{name: "refund", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", err
+	})
+	_, failed := workflow.RunInline(ctx, order, "10", workflow.Store(store), workflow.RunIDOf("o"))
+	if failed == nil || !strings.Contains(failed.Error(), "charge#0") {
+		t.Fatalf("setting: the error quotes no list with the charge: %v", failed)
+	}
+	const want = "; given back since: parcel#0 (but not all of it); not given back: parcel#0/hold#0 (it may have been given back)"
+	if !strings.HasSuffix(failed.Error(), want) {
+		t.Errorf("the order ended with %v, want %q at the end", failed, want)
+	}
+}

@@ -165,6 +165,10 @@ func (v View) leftByGroup(at Address) (left leftBelow, ok bool) {
 // the list of a run below.
 const notGivenBack = "not given back: "
 
+// notAllOfIt stands behind the name of a call that was given back but for a part: the list of what
+// is left names that, or counts it.
+const notAllOfIt = " (but not all of it)"
+
 // sayWhatIsLeft takes the mark "permanent" from the error of a failed run that left
 // something: who reads it would take the whole run for refused, and pay another way
 // for what was paid. Its text names a few of the things that are left. The last word about
@@ -211,12 +215,14 @@ func someOf(names []string, more int) string {
 
 // givenBackSince names the calls that are given back, of those whose own error told what they
 // left: an error of the run that quotes one of these would send a person to give it back once
-// more. outdated reports whether anything spoke of one since, also when something of it is left.
-// Which one is quoted it does not ask, since the flow may have written the text anew.
+// more. One whose child told of things that the refund does not speak for is named too, with
+// notAllOfIt: the rest is back. outdated reports whether anything spoke of one since, also when
+// nobody knows whether it is back. Which one is quoted it does not ask, since the flow may have
+// written the text anew.
 func (v View) givenBackSince(stands []Stand, left []remains) (said string, outdated bool) {
-	isLeft := map[callAt]bool{}
+	isLeft, isPartly := map[callAt]bool{}, map[callAt]bool{}
 	for _, x := range left {
-		isLeft[x.at()] = true
+		isLeft[x.at()], isPartly[x.at()] = true, len(x.below) > 0
 	}
 	var names []string
 	for _, s := range stands {
@@ -226,7 +232,10 @@ func (v View) givenBackSince(stands []Stand, left []remains) (said string, outda
 		}
 		outdated = true
 		name := ofAttempt(CallName(v.highestGeneration(), s.Generation, r.Key), v.attemptBefore(s))
-		if !isLeft[s.at()] && !slices.Contains(names, name) {
+		if isPartly[s.at()] {
+			name += notAllOfIt
+		}
+		if (!isLeft[s.at()] || isPartly[s.at()]) && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
