@@ -234,7 +234,12 @@ func everyRecordFieldComesBack(s storeCase) {
 	if got.Started.IsZero() {
 		s.Error("a compensating call was saved with no start")
 	}
-	full.Started, full.Kept = got.Started, got.Kept // a store with a clock of its own stamps a compensating call
+	if got.Ended.IsZero() {
+		s.Error("a compensating call that is over was saved with no end")
+	}
+	if full.Started, full.Kept = got.Started, got.Kept; !got.Kept.IsZero() { // a store with a clock of its own stamps a compensating call
+		full.Ended = got.Ended
+	}
 	s.equal("record", mustJSON(s.T, got), mustJSON(s.T, full))
 }
 

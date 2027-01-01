@@ -436,6 +436,7 @@ func savedTimes(t *testing.T, h Harness) {
 // charge back. The end is the time of the backend, and stays when it is saved again.
 func savedRefundEnd(t *testing.T, h Harness) {
 	f := newFixture(t, h)
+	f.need(backend.CapView)
 	fam := family{parent: f.createRun("parent")}
 	fam.pass = f.claimOne("parent", fam.parent)
 	fam.child = f.callTo(fam.pass, "pay#0", "child", "kid", nil).ID

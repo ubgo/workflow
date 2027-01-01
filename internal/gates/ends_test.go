@@ -22,6 +22,8 @@ var endReaders = map[string]string{
 	"journal/settle.go Settle":           "writes it",
 	"journal/settle.go giveBack":         "writes it",
 	"journal/trace.go noteDeadPass":      "writes it: when the worker was found dead",
+	"journal/store.go stamp":             "writes it: the store's time for the end of a refund",
+	"journal/store.go hasSameEnd":        "only whether there is one: the same end saved a second time",
 	"journal/store.go view":              "copies it",
 	"undo/digests.go digestOf":           "another last pass is another digest",
 }
