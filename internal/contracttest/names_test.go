@@ -45,7 +45,10 @@ func TestANameThatAStoreWouldChangeIsRefusedInTime(t *testing.T) {
 				return err
 			},
 		} {
-			acted := 0
+			acted, bad := 0, bad
+			if what == "a hash key" && name == "" {
+				bad = false // a run saves it behind a word of its own, so it comes back as it was
+			}
 			err := run(&acted)
 			switch {
 			case !bad && (err != nil || acted != 1):
