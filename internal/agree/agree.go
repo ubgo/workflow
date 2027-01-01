@@ -472,14 +472,9 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 	var opts []undo.Option
 	states := map[string]string{}
 	if errors.As(err, &left) {
-		text := left.Error()
-		for i, name := range left.Keys {
+		s.reasons = Reasons(left)
+		for name := range s.reasons {
 			states[name] = asksPerson
-			_, why, _ := strings.Cut(text, name+" (")
-			if i+1 < len(left.Keys) {
-				why, _, _ = strings.Cut(why, "; "+left.Keys[i+1]+" (")
-			}
-			s.reasons[name] = why
 		}
 		opts = append(opts, undo.Skip(left.Keys...))
 		plan, err = undo.Plan(ctx, q.Store, q.Run, q.Actions, opts...)
@@ -521,6 +516,22 @@ func (q Readers) askUndo(ctx context.Context, h *history, s *said, say func(kind
 	}
 	return true, nil
 }
+
+// Reasons are what undo says to a person who reads its refusal, by the name of what it asks about.
+func Reasons(left *undo.NotCoveredError) map[string]string {
+	text, out := left.Error(), map[string]string{}
+	for i, name := range left.Keys {
+		_, why, _ := strings.Cut(text, name+" (")
+		if i+1 < len(left.Keys) {
+			why, _, _ = strings.Cut(why, "; "+left.Keys[i+1]+" (")
+		}
+		out[name] = why
+	}
+	return out
+}
+
+// SaysByHand reports whether the reason tells a person to give back by hand what still stands.
+func SaysByHand(why string) bool { return strings.Contains(why, "back by hand") }
 
 // resetStates are the words of the list of a reset.
 var resetStates = map[journal.EffectState]string{
@@ -976,6 +987,12 @@ func (q Readers) Tries(ctx context.Context, names []string) ([]TryID, error) {
 		}
 	}
 	return out, err
+}
+
+// Runs are the run and those below it, each with the path that leads to it.
+func (q Readers) Runs(ctx context.Context) (map[journal.RunID]string, error) {
+	h, err := q.read(ctx)
+	return h.paths, err
 }
 
 // IsBelow reports whether the path leads through at. "" is the run itself.

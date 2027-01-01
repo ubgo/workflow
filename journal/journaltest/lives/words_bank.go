@@ -17,18 +17,19 @@ import (
 
 // charge is one charge as the bank has it.
 type charge struct {
-	path string         // the calls that lead to it, "s1/s2"; the charges of a plain job have the path of the job
-	run  workflow.RunID // the run that made it
-	what string         // which kind of step made it
-	key  string         // the bank dedupes by it; "" for a request without one
-	desk string         // the provider that got it: each has keys of its own
-	gen  int            // the generation of that run
-	back int            // how often it was given back
-	half bool           // a half of it is back, by a refund that is no compensation: it stands for the rest
-	try  int            // the last attempt of that run that asked for it
-	at   []string       // where each attempt asked for it, as undo names the call of an older one: "a1/s1#1"
-	told bool           // it was answered
-	mute bool           // the step that made it asked to give it back, and got no answer: it was not
+	path  string         // the calls that lead to it, "s1/s2"; the charges of a plain job have the path of the job
+	run   workflow.RunID // the run that made it
+	what  string         // which kind of step made it
+	key   string         // the bank dedupes by it; "" for a request without one
+	desk  string         // the provider that got it: each has keys of its own
+	gen   int            // the generation of that run
+	back  int            // how often it was given back
+	half  bool           // a half of it is back, by a refund that is no compensation: it stands for the rest
+	try   int            // the last attempt of that run that asked for it
+	first int            // the first one
+	at    []string       // where each attempt asked for it, as undo names the call of an older one: "a1/s1#1"
+	told  bool           // it was answered
+	mute  bool           // the step that made it asked to give it back, and got no answer: it was not
 	// replaced: an operator asked for a new key for it. The request after that is another
 	// one, whose error says nothing of this charge.
 	replaced bool
@@ -219,6 +220,7 @@ func (b *wordBank) answerTo(c charge) (string, error) {
 		return "", errNo
 	}
 	if n < 0 {
+		c.first = c.try
 		n, b.charges = len(b.charges), append(b.charges, &c)
 	}
 	if b.charges[n].run == c.run { // a run that asks again was not deleted
