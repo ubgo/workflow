@@ -268,8 +268,9 @@ func (p *pass) besideOlderWork(r journal.Record, no *journal.SavedError) *journa
 // that. Only a no under the key that the attempt sent, with its action, settles what got
 // no answer then: a request that went out with no key is settled by none. The same call
 // with another input is another request, and a no to it says nothing of the first. With
-// NextKey a person has chosen that, and Begun.Stood does not hold the call. byChild says
-// that a child of r answered: it does so for all that it ever did.
+// NextKey a person has chosen that, and Begun.Stood does not hold a call that had a key. One
+// that had none stays in it, also after an undo, and the words say that the undo began. byChild
+// says that a child of r answered: it does so for all that it ever did.
 func (p *pass) olderWork(r journal.Record, byChild bool) string {
 	settles := r.Keyed && r.SpeaksForKey()
 	r.Request = cmp.Or(r.Request, r.Meant)
@@ -317,13 +318,17 @@ func howItStood(r journal.Record, found *journal.StoodCall) string {
 	if r.Kind == journal.KindDo && found.Action != r.Action {
 		how += " with action " + found.Action
 	}
+	since := ""
+	if found.UndoBegan {
+		since = "; an undo of that began since (undo.Plan says what came of it)"
+	}
 	switch {
 	case found.Done:
-		return " did it" + how
+		return " did it" + how + since
 	case r.Kind == journal.KindCall: // its child ended, and not on a plain no
-		return " started it" + how + ", and work of that run stands or may"
+		return " started it" + how + ", and work of that run stands or may" + since
 	}
-	return " sent it" + how + " and got no answer"
+	return " sent it" + how + " and got no answer" + since
 }
 
 // isAnswered reports whether a call of this attempt made the request of s, at whichever place,

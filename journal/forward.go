@@ -833,7 +833,7 @@ func (st *RunState) stood() []StoodCall {
 		if x.sent != "" && (x.sent != v.SentKey(r) || !x.Done && r.Kind == KindDo && !r.IsKeyOpen()) { // another key now, or it sent nothing under it
 			continue
 		}
-		c := StoodCall{Key: r.Key, Request: r.Request, Done: x.Done, NoKey: x.sent == ""}
+		c := StoodCall{Key: r.Key, Request: r.Request, Done: x.Done, NoKey: x.sent == "", UndoBegan: x.UndoBegan}
 		if r.Kind == KindDo {
 			c.Action = r.Action
 		}

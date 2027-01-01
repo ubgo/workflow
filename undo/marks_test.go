@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/workflow"
@@ -294,5 +295,38 @@ func TestAnUndoThatComesTooLateLeavesNoMark(t *testing.T) {
 		if v, err := store.View(ctx, run); err != nil || v.Undone != nil {
 			t.Errorf("run %s has the mark %+v, %v", run, v.Undone, err)
 		}
+	}
+}
+
+// A charge without a key was given back, and a person makes it anew. The bank refuses the new
+// one. The flow hears of the old charge, as nobody here knows whether its undo ended well, and
+// hears too that an undo of it began.
+func TestARefusalAfterAnUndoTellsOfTheUndo(t *testing.T) {
+	ctx, store := context.Background(), newStore()
+	isRefused := false
+	charge := act{name: "charge", book: &book{}, fail: func(string) error {
+		if isRefused {
+			return workflow.Permanent(errors.New("no money"))
+		}
+		return nil
+	}}
+	var heard error
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, heard = workflow.Do(ctx, "card", charge, in); heard != nil {
+			return "", heard
+		}
+		return "", errors.New("no courier")
+	})
+	run := func(more ...workflow.InlineOption) {
+		_, _ = workflow.RunInline(ctx, order, "10", append(more, workflow.Store(store), workflow.RunIDOf("o"))...)
+	}
+	run()
+	if _, err := undo.Run(ctx, store, "o", actions(t, charge)); err != nil {
+		t.Fatal(err)
+	}
+	isRefused = true
+	run(workflow.ResetFrom("card#0"), workflow.NextKey("card#0"))
+	if heard == nil || workflow.IsPermanent(heard) || !strings.Contains(heard.Error(), "an undo of that began since") {
+		t.Errorf("the flow hears %v, permanent %v; want the old charge, and its undo", heard, workflow.IsPermanent(heard))
 	}
 }

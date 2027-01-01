@@ -217,6 +217,8 @@ type StoodCall struct {
 	Action  string // of a Do: the action that sent it. A no of another one settles nothing of it
 	Done    bool   // it was done; false: nobody knows
 	NoKey   bool   // it was sent with no key, so no answer under a key settles it
+	// UndoBegan: an undo that was to give it back began. What came of it only undo.Plan says.
+	UndoBegan bool
 }
 
 // Settlement ends a pass, or an operator's lease.
