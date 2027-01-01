@@ -333,13 +333,7 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 	if err != nil {
 		return err
 	}
-	if r.Status == journal.StatusRunning {
-		err = p.req.Starter.StartChildren(p.base, req)
-	} else if d, ok := p.req.Starter.(journal.Driver); ok {
-		err = d.DriveChildren(p.base, req)
-	}
-	release()
-	if err != nil {
+	if err := p.askStarter(r, req, release); err != nil {
 		if ie := p.interrupted(); ie != nil {
 			return p.halt(ie)
 		}
@@ -362,6 +356,20 @@ func (p *pass) startChildren(r *journal.Record, req journal.SpawnRequest) error 
 	if r.Kind == journal.KindCall && r.Status == journal.StatusRunning {
 		r.Status = journal.StatusWaiting
 		return p.put(*r)
+	}
+	return nil
+}
+
+// askStarter has the host start the children of a call, or go on with them. The call is in
+// flight until release, also when the host's code ends its goroutine: a count that stays up
+// would keep the pass waiting for ever.
+func (p *pass) askStarter(r *journal.Record, req journal.SpawnRequest, release func()) error {
+	defer release()
+	if r.Status == journal.StatusRunning {
+		return p.req.Starter.StartChildren(p.base, req)
+	}
+	if d, ok := p.req.Starter.(journal.Driver); ok {
+		return d.DriveChildren(p.base, req)
 	}
 	return nil
 }

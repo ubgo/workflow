@@ -135,8 +135,9 @@ type PassResult struct {
 	BodyKeyed              bool // it read its key, so its provider can match a repeat
 	BodyUnsure             bool // the body began, saved no call and never read its key (Settlement)
 	Began                  bool // the body was called
-	// LeftAfter is the Grace after which code of the flow that is in no call was left at work,
-	// when the pass ended on a fault or a stop; 0: none was. The host logs it.
+	// LeftAfter is the Grace after which code of the flow was left at work, when the pass ended
+	// on a fault or a stop; 0: none was. It is code in no call, or, when the lease was lost,
+	// maybe a call. The host logs it.
 	LeftAfter time.Duration
 }
 
