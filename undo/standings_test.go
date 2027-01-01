@@ -435,3 +435,25 @@ func TestUndoFollowsWhatAWordSpeaksFor(t *testing.T) {
 		})
 	}
 }
+
+// The order gave its payment back, and the card below the payment is no longer kept. An undo of
+// the payment alone does not see that refund, so it sends the person to the undo of the order,
+// and not to the provider without a word of it.
+func TestUndoOfAChildHearsOfARefundAboveItOfARunThatIsGone(t *testing.T) {
+	for _, refund := range []string{"done", "?", "no", ""} {
+		order, pay, card := ended("order"), ended("pay"), ended("card")
+		calls(&pay, "card", &card, 9)
+		calls(&order, "pay", &pay, 9)
+		if refund != "" {
+			order.Records = append(order.Records, giveBack("order", "pay", refund, 10))
+		}
+		_, err := undo.Plan(context.Background(), views{runs: map[journal.RunID]journal.View{"order": order, "pay": pay}}, "pay", nil)
+		mayBeBack := refund == "done" || refund == "?"
+		if mayBeBack && (!errors.Is(err, workflow.ErrMisuse) || !strings.Contains(err.Error(), "which is no longer kept, and may or may not have worked: undo run order instead")) {
+			t.Errorf("the refund is %q: %v", refund, err)
+		}
+		if !mayBeBack && !errors.Is(err, undo.ErrNotCovered) {
+			t.Errorf("the refund is %q, so the card is asked about: %v", refund, err)
+		}
+	}
+}

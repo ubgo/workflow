@@ -208,9 +208,10 @@ func (st *RunState) noteLine(now time.Time, line EventLine) {
 // older attempts of this generation: whether one of these has a new key by now.
 func (st *RunState) declinesOf(recs []*Stored) map[string]int {
 	var out map[string]int
+	recs = slices.Clip(recs) // the caller keeps its own
 	for _, p := range st.Past {
 		if p.Instance == st.Instance {
-			recs = append(slices.Clip(recs), p.Records...)
+			recs = append(recs, p.Records...)
 		}
 	}
 	for _, r := range recs {

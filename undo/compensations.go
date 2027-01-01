@@ -61,14 +61,18 @@ func (c compensations) checkAncestors(read journal.ReadRun, target, top journal.
 	}
 	return journal.Standings(read, top, func(s journal.Standing) error {
 		at := effectPlace{s.Run, s.Generation, s.Attempt, s.Record.Key}
-		if below, ok := c[at]; !ok || s.Live || s.Gone || s.Word == below.state {
+		if below, ok := c[at]; !ok || s.Live || s.Word == below.state {
 			return nil
 		}
 		what := "is done"
 		if s.Word == journal.UndoneUnknown {
 			what = "may or may not have worked"
 		}
-		return fmt.Errorf("%w: a compensation above run %s, under run %s, speaks for %s and %s: undo run %s instead, or its effects are undone twice", workflow.ErrMisuse, target, top, s.Path+"/"+cmp.Or(s.Record.Key, journal.FromBody), what, top)
+		of := s.Path + "/" + cmp.Or(s.Record.Key, journal.FromBody)
+		if s.Gone {
+			of = s.Path + ", which is no longer kept,"
+		}
+		return fmt.Errorf("%w: a compensation above run %s, under run %s, speaks for %s and %s: undo run %s instead, or its effects are undone twice", workflow.ErrMisuse, target, top, of, what, top)
 	})
 }
 
