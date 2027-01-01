@@ -952,7 +952,7 @@ func (m *wordLife) undoInBetween() {
 	m.alone = false // docs/libraries/undo.md: nothing of an undone order goes on
 	if err != nil {
 		m.cancelUndone()
-		isBack := m.undos || m.codecs != nil && !errors.Is(err, undo.ErrNotCovered) // some of it may be; a refusal moved nothing
+		isBack := m.undos || m.codecs != nil && !errors.Is(err, undo.ErrNotCovered) && !errors.Is(err, undo.ErrNotOpened) // some of it may be; a refusal moved nothing
 		m.unclear, m.isBlurred = m.unclear || isBack, m.isBlurred || isBack
 		return
 	}

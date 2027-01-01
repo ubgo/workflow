@@ -48,9 +48,9 @@ func TestAResetOfAChildClearsTheMarksAboveIt(t *testing.T) {
 			}
 		}
 		for key, id := range map[string]workflow.RunID{"a": a, "b": b} {
-			mark(id, journal.UndoMark{Whole: true, Calls: []string{key + "/charge#0"}})
-			mark(mid.Row.ID, journal.UndoMark{Calls: []string{key}})
-			mark(top.Row.ID, journal.UndoMark{Calls: []string{"mid"}})
+			mark(id, journal.UndoMark{Whole: true, Calls: []journal.UndoneCall{{Identity: key + "/charge#0"}}})
+			mark(mid.Row.ID, journal.UndoMark{Calls: []journal.UndoneCall{{Identity: key}}})
+			mark(top.Row.ID, journal.UndoMark{Calls: []journal.UndoneCall{{Identity: "mid"}}})
 		}
 		marks := func() string {
 			t.Helper()

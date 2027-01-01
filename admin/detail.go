@@ -139,7 +139,8 @@ func (a *Admin) changedChild(ctx context.Context, cs []Child) (workflow.RunID, b
 func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	d.History = true
 	d.Job = !slices.ContainsFunc(v.Records, journal.Record.RunsOrWaits)
-	d.UndoBegan, d.undone = v.UndoBegan(), v.Undone != nil
+	d.UndoBegan = v.UndoBegan()
+	_, d.undone = v.UndoHolds()
 	d.BodyUnknown = d.Job && v.Status.Stopped() && v.BodyEnd == journal.BodyUnknown
 	recs := slices.Clone(v.Records)
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return cmp.Compare(x.Seq, y.Seq) })

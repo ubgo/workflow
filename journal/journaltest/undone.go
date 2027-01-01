@@ -1,6 +1,7 @@
 package journaltest
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,6 +16,7 @@ func undoneCases() []journalCase {
 		{"an undo marks a run that stopped, takes no lease, and the mark is kept", undoMarksAStoppedRun},
 		{"a run that did not stop is not marked", runAtWorkIsNotMarked},
 		{"after an undo a reset makes each call anew that was given back, or is refused", resetAfterUndoNeedsNewKeys},
+		{"the mark of an undo holds a run only for the key that it builds on", undoHoldsByKey},
 		{"Standings tells of an undo, and not of it for what was made anew after it", standingsTellOfAnUndo},
 		{"after an undo a call of an ended generation leaves only a new run", undoneGenerationNeedsANewRun},
 		{"a child starts again alone under an undone run only when that one does too", childOfAnUndoneRunStays},
@@ -43,7 +45,20 @@ func (s storeCase) marked(run string) string {
 	if m == nil {
 		return "-"
 	}
-	return fmt.Sprintf("%t %s", m.Whole, strings.Join(m.Calls, " "))
+	var calls []string
+	for _, c := range m.Calls {
+		calls = append(calls, cmp.Or(c.Key, c.Identity))
+	}
+	return fmt.Sprintf("%t %s", m.Whole, strings.Join(calls, " "))
+}
+
+// undoneCalls are the calls of a mark, by their identity alone: whichever key they had.
+func undoneCalls(identities ...string) []journal.UndoneCall {
+	var out []journal.UndoneCall
+	for _, id := range identities {
+		out = append(out, journal.UndoneCall{Identity: id})
+	}
+	return out
 }
 
 // goOn resumes a run as RunInline does.
@@ -80,8 +95,8 @@ func (s storeCase) paidAndFailed(run string) {
 func undoMarksAStoppedRun(s storeCase) {
 	s.paidAndFailed("r")
 	before := s.view("r")
-	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}})
-	s.mark("r", journal.UndoMark{Calls: []string{"i/charge#0", "i/ship#0"}})
+	s.mark("r", journal.UndoMark{Whole: true, Calls: undoneCalls("i/charge#0")})
+	s.mark("r", journal.UndoMark{Calls: undoneCalls("i/charge#0", "i/ship#0")})
 	s.reopen()
 	s.equal("both undos", s.marked("r"), "true i/charge#0 i/ship#0")
 	after := s.view("r")
@@ -104,7 +119,7 @@ func runAtWorkIsNotMarked(s storeCase) {
 
 func resetAfterUndoNeedsNewKeys(s storeCase) {
 	s.paidAndFailed("r")
-	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}})
+	s.mark("r", journal.UndoMark{Whole: true, Calls: undoneCalls("i/charge#0")})
 	before := s.dump("r")
 	s.wantUndone("a resume", s.goOn("r"), "charge#0")
 	anew := journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}}
@@ -130,6 +145,30 @@ func resetAfterUndoNeedsNewKeys(s storeCase) {
 	s.equal("the charge has a new key", b.Declines["i/charge#0"], 1)
 }
 
+// The charge was made twice, the second time under a new key.
+func undoHoldsByKey(s storeCase) {
+	s.paidAndFailed("r")
+	s.mustReset("r", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
+	s.paidAndFailed("r")
+	first := journal.UndoneCall{Identity: "i/charge#0", Key: "i/charge#0"}
+	second := journal.UndoneCall{Identity: "i/charge#0", Key: journal.WithDecline("i/charge#0", 1)}
+	keep := journal.ResetRequest{From: "ship#0"}
+	plan := func() error {
+		_, err := journal.PlanReset(s.view("r"), keep, nil)
+		return err
+	}
+	s.mark("r", journal.UndoMark{Calls: []journal.UndoneCall{first}})
+	s.reopen()
+	_, holds := s.view("r").UndoHolds()
+	s.equal("an undo of the first charge holds the run", holds, false)
+	s.equal("a reset that keeps the second", plan(), nil)
+	s.mark("r", journal.UndoMark{Calls: []journal.UndoneCall{second}})
+	s.equal("both are in the mark", s.marked("r"), "false i/charge#0 "+second.Key)
+	s.wantUndone("a resume after an undo of the second", s.goOn("r"), "charge#0")
+	s.wantUndone("a reset that keeps the second, after an undo of it", plan(), "charge#0")
+	s.wantUndone("the reset itself", s.reset("r", keep), "charge#0")
+}
+
 func standingsTellOfAnUndo(s storeCase) {
 	all := func() string {
 		var out []string
@@ -148,7 +187,7 @@ func standingsTellOfAnUndo(s storeCase) {
 	s.put("r", b, doRecord("charge#0", journal.StatusDone), doRecord("mail#0", journal.StatusDone))
 	s.settle("r", b, failedRun)
 	s.equal("before", all(), "1 charge#0 false, 1 mail#0 false")
-	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}}) // the mail was skipped
+	s.mark("r", journal.UndoMark{Whole: true, Calls: undoneCalls("i/charge#0")}) // the mail was skipped
 	s.equal("after the undo", all(), "1 charge#0 true, 1 mail#0 false")
 	s.mustReset("r", journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}})
 	b = s.start("r", nil)
@@ -162,7 +201,7 @@ func standingsTellOfAnUndo(s storeCase) {
 
 func undoneGenerationNeedsANewRun(s storeCase) {
 	s.paidAndFailed("r")
-	s.mark("r", journal.UndoMark{Whole: true, Calls: []string{"old/charge#0"}})
+	s.mark("r", journal.UndoMark{Whole: true, Calls: undoneCalls("old/charge#0")})
 	no := s.wantUndone("a reset", s.reset("r", journal.ResetRequest{From: journal.FromStart}), "earlier")
 	if len(no.Ways) != 1 || !no.Ways[0].NewRun {
 		s.Errorf("the ways are %v, want a new run alone", no.Ways)
@@ -185,7 +224,7 @@ func (s storeCase) failedFamily() {
 
 func childOfAnUndoneRunStays(s storeCase) {
 	s.failedFamily()
-	s.mark("o", journal.UndoMark{Whole: true, Calls: []string{"i/a#0"}})
+	s.mark("o", journal.UndoMark{Whole: true, Calls: undoneCalls("i/a#0")})
 	s.wantUndone("a resume of the child with no effect undone", s.goOn("b"), "run o")
 	s.wantUndone("its reset", s.reset("b", journal.ResetRequest{From: "ship#0"}), "run o")
 }
@@ -202,9 +241,9 @@ func otherMarksAboveStay(s storeCase) {
 	s.settle("m", m, failedRun)
 	s.settle("o", o, failedRun)
 	for _, c := range []string{"a", "b"} {
-		s.mark(c, journal.UndoMark{Whole: true, Calls: []string{"i/charge#0"}})
-		s.mark("m", journal.UndoMark{Calls: []string{"i/" + c + "#0"}})
-		s.mark("o", journal.UndoMark{Calls: []string{"i/m#0"}})
+		s.mark(c, journal.UndoMark{Whole: true, Calls: undoneCalls("i/charge#0")})
+		s.mark("m", journal.UndoMark{Calls: undoneCalls("i/" + c + "#0")})
+		s.mark("o", journal.UndoMark{Calls: undoneCalls("i/m#0")})
 	}
 	s.mustReset("c", journal.ResetRequest{From: "charge#0"}) // a sister of the two is free
 	anew := journal.ResetRequest{From: "charge#0", NextKey: []string{"charge#0"}}
@@ -224,7 +263,7 @@ func changedChildDoesNotFreeAnUndoneRun(s storeCase) {
 	s.waitsOn("o", o, "b#0")
 	s.settle("b", b, journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "x#0 differs", Code: "changed"}})
 	s.equal("setting: o stopped too", s.view("o").Status, journal.RunChanged)
-	s.mark("o", journal.UndoMark{Calls: []string{"i/a#0"}})
+	s.mark("o", journal.UndoMark{Calls: undoneCalls("i/a#0")})
 	s.wantUndone("a reset of b", s.reset("b", journal.ResetRequest{From: "x#0"}), "run o", "a#0")
 	s.wantUndone("a resume of b", s.goOn("b"), "run o", "a#0")
 	s.equal("o stays as it is", s.view("o").Status, journal.RunChanged)
@@ -238,10 +277,10 @@ func cancelFreesNoUndoneRun(s storeCase) {
 		names string                      // the run that the line on the page names; "": both go on
 	}{
 		"no":    {},
-		"mid":   {map[string]journal.UndoMark{"mid": {Whole: true}, "top": {Calls: []string{"i/mid#0"}}}, "top"},
-		"alone": {map[string]journal.UndoMark{"low": {Whole: true, Calls: []string{"i/x#0"}}, "mid": {Calls: []string{"i/low#0"}}, "top": {Calls: []string{"i/mid#0"}}}, "top"},
-		"whole": {map[string]journal.UndoMark{"top": {Whole: true, Calls: []string{"i/pay#0"}}}, "top"},
-		"other": {map[string]journal.UndoMark{"top": {Calls: []string{"i/pay#0"}}}, "top"},
+		"mid":   {map[string]journal.UndoMark{"mid": {Whole: true}, "top": {Calls: undoneCalls("i/mid#0")}}, "top"},
+		"alone": {map[string]journal.UndoMark{"low": {Whole: true, Calls: undoneCalls("i/x#0")}, "mid": {Calls: undoneCalls("i/low#0")}, "top": {Calls: undoneCalls("i/mid#0")}}, "top"},
+		"whole": {map[string]journal.UndoMark{"top": {Whole: true, Calls: undoneCalls("i/pay#0")}}, "top"},
+		"other": {map[string]journal.UndoMark{"top": {Calls: undoneCalls("i/pay#0")}}, "top"},
 	} {
 		top, mid, low := name+"-top", name+"-mid", name+"-low"
 		t := s.start(top, nil)

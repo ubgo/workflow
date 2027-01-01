@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 )
 
@@ -26,6 +27,7 @@ type effect struct {
 	Labels   map[string]string
 	Key      string
 	Request  string // the identity of the call, which a reset keeps
+	SentKey  string // the key that it went out under: the identity, and how often NextKey or a no moved it on
 	Codec    string // of Input
 	OutCodec string // of Output
 	Input    []byte
@@ -88,28 +90,8 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 	if err != nil {
 		return plan{}, err
 	}
-	// Every payload is opened now, so one a codec can no longer read (a
-	// retired key, a changed type) is refused before anything is undone.
-	for i, e := range effects {
-		effects[i], err = e.opened(ctx, journal.CodecOf(store), byName[e.Action])
-		if err == nil {
-			continue
-		}
-		if err := e.notNow(ctx, err); err != nil {
-			return plan{}, err
-		}
-		if missing := (*journal.MissingKeyError)(nil); errors.As(err, &missing) {
-			p.missing = append(p.missing, missing)
-		}
-		undone, readErr := p.isUndone(e)
-		if readErr != nil {
-			return plan{}, readErr
-		}
-		why, out := e.unopened(err)
-		if undone {
-			out = undoneBefore
-		}
-		p.refuse(e.Path, why+": "+out)
+	if err := p.openAll(ctx, effects); err != nil {
+		return plan{}, err
 	}
 	out := plan{effects: effects, passed: p.passed, givenBack: p.givenBack, digests: digests}
 	if len(p.problems) > 0 {
@@ -117,9 +99,55 @@ func planFor(ctx context.Context, store journal.InlineStore, target workflow.Run
 		for _, name := range slices.Sorted(maps.Keys(p.problems)) {
 			out.notCovered = append(out.notCovered, NotCovered{Key: name, Why: p.problems[name]})
 		}
-		return out, notCoveredError(out.notCovered, p.missing)
+		if len(p.locked) > 0 { // first: with these open there may be nothing for a person to do
+			return out, notOpenedError(p.locked, p.problems)
+		}
+		return out, notCoveredError(out.notCovered)
 	}
 	return out, p.checkSkips(effects)
+}
+
+// lockedEffect is an effect whose payloads the codec could not open now, by its name.
+type lockedEffect struct {
+	path string
+	err  error
+}
+
+// openAll opens the payloads of the effects in place, so one that cannot be read (a changed
+// type, a retired key) is refused before anything is undone. The codec is asked here alone: it
+// cannot fail once Run has begun to give back. After an answer that the codec is away it is not
+// asked for the others.
+func (p *planner) openAll(ctx context.Context, effects []effect) error {
+	var away error
+	for i, e := range effects {
+		err := away
+		if err == nil {
+			effects[i], err = e.opened(ctx, journal.CodecOf(p.store), p.byName[e.Action])
+		}
+		if err == nil {
+			continue
+		}
+		if ctx.Err() != nil {
+			return hostkit.Untold(fmt.Errorf("undo: nothing was undone: ctx ended while the codec opened a payload of %s: %w", e.Path, errors.Join(context.Cause(ctx), err)))
+		}
+		undone, readErr := p.isUndone(e)
+		if readErr != nil {
+			return readErr
+		}
+		why, out := e.Action+": its payloads cannot be opened ("+err.Error()+")", byHand
+		if isLocked(err) {
+			out = openLater
+			p.locked = append(p.locked, lockedEffect{e.Path, err})
+		}
+		if undone {
+			out = undoneBefore
+		}
+		if journal.Temporary(err) {
+			away = err
+		}
+		p.refuse(e.Path, why+": "+out)
+	}
+	return nil
 }
 
 // readOnce reads each run of a plan once, so the walk that judges its effects
@@ -151,7 +179,7 @@ type planner struct {
 	planned       map[journal.RunID]bool     // the target and each child reached so far
 	digests       runDigests
 	problems      map[string]string // why each effect is not covered, by its name
-	missing       []error           // the keys and codecs that this host lacks (journal.MissingKeyError)
+	locked        []lockedEffect    // those whose payloads the codec could not open now
 	passed        []string          // the Runs passed over
 	givenBack     []GivenBack       // what the flow gave back itself
 }

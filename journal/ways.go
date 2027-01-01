@@ -352,7 +352,7 @@ func tookEnd(parent, child RunID, call string) error {
 // no reset can do it, as with a child of a Spawn whose siblings have ended.
 func (c forwardCheck) newRunAdvice(f family) Way {
 	w, top := Way{NewRun: true}, f.top
-	var stands, runs, gives, half, unsure []effectName
+	var stands, runs, gives, half, unsure, undone []effectName
 	names := effectNames(f.effects)
 	for i, e := range f.effects {
 		if e.State == EffectMayBeGivenBack {
@@ -367,6 +367,9 @@ func (c forwardCheck) newRunAdvice(f family) Way {
 			gives = append(gives, names[i])
 		case EffectHalfGivenBack:
 			half = append(half, names[i])
+		case EffectUndoBegan:
+			undone = append(undone, names[i])
+		case EffectGivenBack, EffectGone: // nothing to do about it, or nobody can
 		}
 	}
 	list := func(of []effectName) string { // in words, and the runs they name into w.Runs
@@ -397,6 +400,9 @@ func (c forwardCheck) newRunAdvice(f family) Way {
 	}
 	if len(unsure) > 0 {
 		first = append(first, "ask the provider what became of "+list(unsure))
+	}
+	if len(undone) > 0 {
+		first = append(first, "see with undo.Plan what an undo gave back of "+list(undone))
 	}
 	switch {
 	case c.inline:

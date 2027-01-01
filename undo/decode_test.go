@@ -27,7 +27,7 @@ func TestUndoRefusesPayloadsItCannotOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := undo.Run(ctx, mem, "order-1", actions(t, mail, charge))
-	if !errors.Is(err, undo.ErrNotCovered) || !strings.Contains(err.Error(), "codec") {
+	if !errors.Is(err, undo.ErrNotOpened) || !strings.Contains(err.Error(), "codec") {
 		t.Fatalf("payloads under another codec: %v", err)
 	}
 	if len(b.list()) != 0 {

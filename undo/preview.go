@@ -13,7 +13,7 @@ type Preview struct {
 	Passed    []string        `json:"passed,omitempty"`    // as Result.Passed
 	GivenBack []GivenBack     `json:"givenBack,omitempty"` // as Result.GivenBack
 	// NotCovered is what undo cannot cover, each with the reason. Nobody knows here what of it
-	// stands. Empty unless Plan returned a NotCoveredError with Keys.
+	// stands. Empty unless Plan returned a NotCoveredError with Keys, or a NotOpenedError.
 	NotCovered []NotCovered `json:"notCovered,omitempty"`
 	Mark       string       `json:"mark"` // stands for the plan: give it to Run as Seen, and Run undoes nothing else
 }
@@ -40,7 +40,7 @@ type PlannedEffect struct {
 // refusal Run would return, so ErrNotStopped for a run that waits: what such a run
 // and those below it did so far is in journal.Standings.
 //
-// With ErrNotCovered the Preview holds all that is known beside what is not covered, and
+// With ErrNotCovered or ErrNotOpened the Preview holds all that is known beside what is not covered, and
 // NotCovered names that. So a page shows both, and needs no Skip for it, also after an undo
 // that was run with Skip: never fall back to journal.Standings there, which has what Run gave
 // back as standing. Run undoes none of it before each of NotCovered has its action or is named

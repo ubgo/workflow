@@ -36,7 +36,7 @@ func TestThePageOfARunTellsOfAnUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mark := &journal.UndoMark{Whole: true, Calls: []string{v.Records[0].Request}}
+	mark := &journal.UndoMark{Whole: true, Calls: []journal.UndoneCall{{Identity: v.Records[0].Request}}}
 	if _, err := wd.be.Inline().Begin(wd.ctx, journal.BeginRequest{Run: id, Operator: true, Undone: mark, Now: wd.clock.Now()}); err != nil {
 		t.Fatal(err)
 	}

@@ -72,13 +72,18 @@ func TestAPayloadThatCannotBeOpenedNowIsNoWorkForAPerson(t *testing.T) {
 
 			open = func() error { return c.why }
 			plan, planErr := undo.Plan(c.ctx, store, "order-1", actions(t, charge, mail))
-			if len(plan.NotCovered) != 0 {
-				t.Errorf("the plan names as not covered: %v", plan.NotCovered)
+			for _, n := range plan.NotCovered {
+				if !strings.Contains(n.Why, "give back nothing by hand for it yet") {
+					t.Errorf("the plan sends a person to %s: %s", n.Key, n.Why)
+				}
 			}
 			_, runErr := undo.Run(c.ctx, store, "order-1", actions(t, charge, mail))
 			for what, err := range map[string]error{"Plan": planErr, "Run": runErr} {
 				if err == nil || errors.Is(err, undo.ErrNotCovered) || !errors.Is(err, c.says) || workflow.IsPermanent(err) {
 					t.Errorf("%s: %v, want an error that is no ErrNotCovered, not permanent, and still %v", what, err, c.says)
+				}
+				if away := c.says == error(serviceAway{}); away && (!errors.Is(err, undo.ErrNotOpened) || !journal.Temporary(err)) {
+					t.Errorf("%s: %v, want ErrNotOpened, and that it is temporary", what, err)
 				}
 			}
 			if got := b.list(); len(got) != 0 {
@@ -94,51 +99,61 @@ func TestAPayloadThatCannotBeOpenedNowIsNoWorkForAPerson(t *testing.T) {
 }
 
 // A key that this host does not hold may be on another one, or gone for good: nobody here knows.
-// The refusal says both, a program finds the key in it, and Skip is the way out of the second.
+// So it is no work for a person either, a program finds the key in the error, and for a key that
+// is gone for good the names in the error are for Skip, which needs no key.
 func TestAKeyThatThisHostLacksIsNamedInTheRefusal(t *testing.T) {
 	ctx := context.Background()
 	b, open := &book{}, (func() error)(nil)
 	charge, mail := act{name: "charge", keyed: true, book: b}, act{name: "mail", book: b}
 	store := paidOrder(t, charge, mail, &open)
+	lacks := func(what string, err error, need string) *undo.NotOpenedError {
+		t.Helper()
+		var missing *journal.MissingKeyError
+		var closed *undo.NotOpenedError
+		if errors.Is(err, undo.ErrNotCovered) || !errors.As(err, &closed) || !errors.Is(err, undo.ErrNotOpened) || !errors.As(err, &missing) || missing.Need != need {
+			t.Fatalf("%s: %v, want ErrNotOpened with %s in it", what, err, need)
+		}
+		if got := b.list(); len(got) != 0 {
+			t.Fatalf("%s: it gave back %v", what, got)
+		}
+		return closed
+	}
 
-	open = func() error { return &journal.MissingKeyError{Need: journal.NeedSeal("k1")} }
-	plan, err := undo.Plan(ctx, store, "order-1", actions(t, charge, mail))
-	var missing *journal.MissingKeyError
-	if !errors.Is(err, undo.ErrNotCovered) || !errors.As(err, &missing) || missing.Need != "seal:k1" || len(plan.NotCovered) != 2 {
-		t.Fatalf("a key that is not here: %v, with %v", err, plan.NotCovered)
+	_, err := undo.Run(ctx, journal.WithCodec(store, nil), "order-1", actions(t, charge, mail))
+	lacks("a store without the codec", err, "codec:sealed")
+
+	lost := ""
+	open = func() error {
+		if lost == "" {
+			return nil
+		}
+		return &journal.MissingKeyError{Need: journal.NeedSeal(lost)}
 	}
-	if why := plan.NotCovered[0].Why; !strings.Contains(why, "call undo where that key is held") {
-		t.Errorf("the reason does not say that another host may do it: %s", why)
+	lost = "k1"
+	plan, err := undo.Plan(ctx, store, "order-1", actions(t, charge)) // the mail has no undo action
+	if closed := lacks("with an effect that is not covered", err, "seal:k1"); !slices.Equal(closed.Keys, []string{"charge#0"}) || len(plan.NotCovered) != 2 {
+		t.Errorf("the error names %v, and the plan %v: want the charge alone, and both", closed.Keys, plan.NotCovered)
 	}
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail), undo.Skip("charge#0", "mail#0")); err != nil {
+	_, err = undo.Run(ctx, store, "order-1", actions(t, charge, mail))
+	closed := lacks("Run", err, "seal:k1")
+	if text := closed.Error(); !strings.Contains(text, "where the key is held") || !strings.Contains(text, "undo.Skip") {
+		t.Errorf("the error does not name both ways out: %s", text)
+	}
+	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail), undo.Skip(closed.Keys...)); err != nil {
 		t.Errorf("with Skip for a key that is gone for good: %v", err)
 	}
-
-	_, err = undo.Run(ctx, journal.WithCodec(store, nil), "order-1", actions(t, charge, mail))
-	if missing = nil; !errors.Is(err, undo.ErrNotCovered) || !errors.As(err, &missing) || missing.Need != "codec:sealed" {
-		t.Errorf("a store without the codec: %v", err)
-	}
-	if got := b.list(); len(got) != 0 {
-		t.Errorf("it gave back %v", got)
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail), undo.Skip("mail#0")); err == nil {
+		t.Errorf("with Skip for one of the two: %v", res)
 	}
 }
 
-// A refund went out and its answer was lost. The next Run sends the same key again, whatever the
-// key service does after the plan: a codec that fails then is no "no" of the provider, after
-// which the refund would go out under a new key and the money back twice.
-func TestAKeyServiceThatGoesAwayAfterThePlanChangesNoKey(t *testing.T) {
+// Run opens every payload before it gives the first thing back. So a key service that goes away
+// after that stops no undo half way.
+func TestAKeyServiceThatGoesAwayAfterThePlanStopsNoUndo(t *testing.T) {
 	ctx := context.Background()
 	b, open := &book{}, (func() error)(nil)
-	var keys []string
-	answer := errors.New("no answer")
-	charge := act{name: "charge", keyed: true, book: b, keys: &keys, undoFail: func() error { return answer }}
-	mail := act{name: "mail", book: b}
+	charge, mail := act{name: "charge", keyed: true, book: b}, act{name: "mail", book: b}
 	store := paidOrder(t, charge, mail, &open)
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail)); err == nil || len(keys) != 1 {
-		t.Fatalf("the setting: %v, keys %v", err, keys)
-	}
-
-	answer = nil
 	opens := 0
 	open = func() error { // the plan opens two payloads of each of the two calls
 		if opens++; opens > 4 {
@@ -146,15 +161,7 @@ func TestAKeyServiceThatGoesAwayAfterThePlanChangesNoKey(t *testing.T) {
 		}
 		return nil
 	}
-	_, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail))
-	if err != nil {
-		t.Errorf("the plan had opened every payload: %v", err)
-	}
-	open = nil
-	if _, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail)); err != nil {
-		t.Errorf("the last one: %v", err)
-	}
-	if slices.Sort(keys); len(slices.Compact(keys)) != 1 || len(b.list()) != 2 {
-		t.Errorf("the refund went out under the keys %v, and %v was given back", keys, b.list())
+	if res, err := undo.Run(ctx, store, "order-1", actions(t, charge, mail)); err != nil || len(b.list()) != 2 {
+		t.Errorf("the plan had opened every payload: %v, %v", res.Undone, err)
 	}
 }

@@ -47,7 +47,7 @@ func markRuns(ctx context.Context, store journal.InlineStore, target journal.Run
 func marksFor(read journal.ReadRun, target journal.RunID, effects []effect) (map[journal.RunID]*journal.UndoMark, error) {
 	marks := map[journal.RunID]*journal.UndoMark{target: {Whole: true}}
 	// add marks the call, and says whether it was not marked yet.
-	add := func(run journal.RunID, call string) bool {
+	add := func(run journal.RunID, call journal.UndoneCall) bool {
 		m := marks[run]
 		if m == nil {
 			m = &journal.UndoMark{}
@@ -60,14 +60,18 @@ func marksFor(read journal.ReadRun, target journal.RunID, effects []effect) (map
 		return true
 	}
 	for _, e := range effects {
-		add(e.Run, cmp.Or(e.Request, e.Key))
+		add(e.Run, journal.UndoneCall{Identity: cmp.Or(e.Request, e.Key), Key: e.SentKey})
 		v, err := read(e.Run)
 		if err != nil {
 			return nil, err
 		}
-		for v.Parent != nil && add(v.Parent.Run, v.Parent.Identity) {
+		for v.Parent != nil && add(v.Parent.Run, journal.UndoneCall{Identity: v.Parent.Identity, Key: v.Key}) {
+			key, identity := v.Key, v.Parent.Identity
 			if v, err = v.Above(read); err != nil {
 				return nil, err
+			}
+			if key != "" && key != journal.WithDecline(identity, v.Declines[identity]) {
+				break // NextKey put another child in its place, so no run above builds on this one
 			}
 		}
 	}

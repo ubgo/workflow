@@ -281,13 +281,6 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		return w.refuseEffect(r, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip")
 	case len(r.Input) == 0 || len(r.Output) == 0:
 		return w.refuseEffect(r, r.Action+": its saved input or result is no longer kept", byHand)
-	case !w.canOpen(r.Codec) || !w.canOpen(r.OutputCodec()):
-		for _, name := range []string{r.Codec, r.OutputCodec()} {
-			if !w.canOpen(name) {
-				w.missing = append(w.missing, &journal.MissingKeyError{Need: journal.NeedCodec(name)})
-			}
-		}
-		w.refuse(path, r.Action+": its payloads are sealed by a codec this store does not have: give Run the store with it (journal.WithCodec)")
 	default:
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
 	}
@@ -305,17 +298,6 @@ func (w *runPlanner) refusedOf(r callRecord) string {
 	return ""
 }
 
-// canOpen reports whether the undo can open payloads saved with the codec
-// name, as effect.open does: checked while planning, so no undo starts that would
-// stop halfway.
-func (p *planner) canOpen(name string) bool {
-	if name == "" || name == journal.JSONCodec {
-		return true
-	}
-	c := journal.CodecOf(p.store)
-	return c != nil && c.Name() == name
-}
-
 // effectOf is the effect of one success. Its ID may never change for a run that
 // exists: an effect that was undone under another ID is undone again. And no later run may
 // make the same one: an id of the app can name a new run once the old one is gone, and its
@@ -329,7 +311,7 @@ func (w *runPlanner) effectOf(r callRecord) effect {
 	h := sha256.Sum256([]byte(string(w.view.Run) + "\x00" + id))
 	return effect{
 		ID: "undo-" + hex.EncodeToString(h[:8]), Path: w.path(r.name), Action: r.Action,
-		Run: w.view.Run, RunKey: w.view.Key, Flow: w.view.Flow, Labels: w.view.Labels, Key: r.Key, Request: r.Request,
+		Run: w.view.Run, RunKey: w.view.Key, Flow: w.view.Flow, Labels: w.view.Labels, Key: r.Key, Request: r.Request, SentKey: r.sentKey,
 		Codec: r.Codec, OutCodec: r.OutputCodec(), Input: r.Input, Output: r.Output,
 	}
 }

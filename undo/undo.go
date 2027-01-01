@@ -134,9 +134,9 @@ const FlowName = "workflow.undo"
 //
 // Run refuses with ErrNotCovered, before undoing anything, a success of an action that is
 // not keyed after a try that failed or whose worker crashed (that try may have made an
-// effect too), and a payload its action cannot open. But when a key service only does not
-// answer now, the error is another one, for which journal.Temporary is true: call Run again
-// later, and give nothing back by hand. It refuses with ErrNotStopped a
+// effect too), and a payload its action cannot read. When the codec only cannot open one now,
+// or not on this host, it refuses with ErrNotOpened: call Run again later, or where the key is
+// held, and give nothing back by hand. It refuses with ErrNotStopped a
 // target that has not stopped, a run below it or above it that has not, and one that a
 // reset or resume moves while Run undoes it, checked before each effect and once more at
 // the end: wait, and call Run again. A child run undone alone is refused with

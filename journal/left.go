@@ -254,7 +254,9 @@ func (s Stand) words(generations, older int) string {
 	case s.Record.wentOn:
 		what += " (a run below it was started again alone since: undo.Plan says what stands)"
 	case !s.happened():
-		what += " (nobody knows whether it was done)"
+		what += " (nobody knows whether it was done)" + doubtWords(s.UndoBegan, false)
+	default:
+		what += doubtWords(s.UndoBegan, false)
 	}
 	return what
 }

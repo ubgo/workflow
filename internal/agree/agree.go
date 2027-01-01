@@ -442,8 +442,8 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 		}
 	}
 	sayListed := sayBy(listed)
-	if v := h.views[q.Run]; v.Undone != nil && len(v.Undone.Calls) > 0 && !s.isUndone && s.isPlanned {
-		found = append(found, Contradiction{"a reset would build on what an undo gave back", strings.Join(v.Undone.Calls, ", ")})
+	if calls, _ := h.views[q.Run].UndoHolds(); len(calls) > 0 && !s.isUndone && s.isPlanned {
+		found = append(found, Contradiction{"a reset would build on what an undo gave back", fmt.Sprint(calls)})
 	}
 	for _, t := range h.things {
 		q.holdStandings(h, t, &s, say)

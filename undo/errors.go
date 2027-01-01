@@ -3,9 +3,11 @@ package undo
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // ErrNotCovered means that the run has effects that undo cannot cover: a finished Do with
@@ -30,20 +32,18 @@ type NotCoveredError struct {
 	// none when no Skip passes over the reason.
 	Keys []string
 
-	msg     string
-	missing []error // each a journal.MissingKeyError
+	msg string
 }
 
 // Error implements error.
 func (e *NotCoveredError) Error() string { return ErrNotCovered.Error() + ": " + e.msg }
 
-// Unwrap makes the error match ErrNotCovered, and a *journal.MissingKeyError for each key or
-// codec that this host lacks to open a payload: another host may have it, and undo it there.
-func (e *NotCoveredError) Unwrap() []error { return append([]error{ErrNotCovered}, e.missing...) }
+// Unwrap makes the error match ErrNotCovered.
+func (e *NotCoveredError) Unwrap() error { return ErrNotCovered }
 
-// notCoveredError is the error for what is not covered, and for the keys that are missing.
-func notCoveredError(all []NotCovered, missing []error) error {
-	e := &NotCoveredError{missing: missing}
+// notCoveredError is the error for what is not covered.
+func notCoveredError(all []NotCovered) error {
+	e := &NotCoveredError{}
 	var each []string
 	for _, n := range all {
 		e.Keys = append(e.Keys, n.Key)
@@ -52,6 +52,51 @@ func notCoveredError(all []NotCovered, missing []error) error {
 	e.msg = strings.Join(each, "; ")
 	return e
 }
+
+// ErrNotOpened means that the codec of the store could not open the payloads of some effects
+// now: its key service does not answer, or this host does not hold the key or the codec.
+// Nothing was undone, and nobody has to give anything back by hand: call Run again later, or
+// where the key is held. Only for a key that is gone for good give back by hand what still
+// stands, and name it in Skip, which needs no key. The error is a *NotOpenedError.
+var ErrNotOpened = errors.New("undo: payloads cannot be opened now")
+
+// NotOpenedError names the effects behind ErrNotOpened. In it journal.Temporary finds an outage,
+// and errors.As a *journal.MissingKeyError. There may be effects that undo cannot cover too:
+// the Preview that Plan returns beside it names all of them.
+type NotOpenedError struct {
+	// Keys are the names Skip takes, one for each effect whose payloads stayed closed.
+	Keys []string
+
+	msg    string
+	causes []error
+}
+
+// Error implements error.
+func (e *NotOpenedError) Error() string {
+	return ErrNotOpened.Error() + ", and nothing was undone: " + e.msg
+}
+
+// Unwrap makes the error match ErrNotOpened and what the codec said.
+func (e *NotOpenedError) Unwrap() []error { return append([]error{ErrNotOpened}, e.causes...) }
+
+// notOpenedError is the error for the locked effects. whys are the reasons by name.
+func notOpenedError(locked []lockedEffect, whys map[string]string) error {
+	e := &NotOpenedError{}
+	var each []string
+	for _, l := range locked {
+		e.Keys = append(e.Keys, l.path)
+		e.causes = append(e.causes, hostkit.Untold(l.err)) // a codec knows nothing of the money, whoever marked its error
+		each = append(each, l.path+" ("+whys[l.path]+")")
+	}
+	slices.Sort(e.Keys)
+	slices.Sort(each)
+	e.msg = strings.Join(each, "; ")
+	return e
+}
+
+// openLater is the way out of a payload that is closed now.
+const openLater = "give back nothing by hand for it yet, and call undo again later, or where the key is held. " +
+	"Only when the key is gone for good: " + byHand
 
 // byHand is the way out of a refusal that no undo action can settle: each reason ends
 // with what to do about it.

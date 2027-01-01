@@ -2,6 +2,7 @@ package journal
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -14,9 +15,59 @@ import (
 type UndoMark struct {
 	// Whole: the undo was asked for this run, with every run below it.
 	Whole bool `json:"whole,omitempty"`
-	// Calls are the identities (Record.Request, ChildLink.Identity, BodyKey) of the calls
-	// that it gives back, or that lead to a run where it gives something back.
-	Calls []string `json:"calls,omitempty"`
+	// Calls are the calls that it gives back, or that lead to a run where it gives
+	// something back.
+	Calls []UndoneCall `json:"calls,omitempty"`
+}
+
+// UndoneCall is one call in an UndoMark. NextKey puts a new call, or a new child, in the place
+// of an old one, and both have one identity. Only the key tells which of the two was undone.
+type UndoneCall struct {
+	Identity string `json:"identity"` // Record.Request or ChildLink.Identity
+	// Key is the key that it was sent under (Stretch.SentKey), or that its child has (View.Key).
+	// "" when nobody noted it: then each call with the identity counts as undone.
+	Key string `json:"key,omitempty"`
+}
+
+// UnmarshalJSON also reads a plain string, the identity alone, as marks were saved before they
+// had a key.
+func (c *UndoneCall) UnmarshalJSON(b []byte) error {
+	var identity string
+	if json.Unmarshal(b, &identity) == nil {
+		*c = UndoneCall{Identity: identity}
+		return nil
+	}
+	type plain UndoneCall
+	return json.Unmarshal(b, (*plain)(c))
+}
+
+// isOf reports whether it is the call with that identity that was sent under key, or may be.
+func (c UndoneCall) isOf(identity, key string) bool {
+	return c.Identity == identity && (c.Key == "" || key == "" || c.Key == key)
+}
+
+// held are the calls of the mark that the attempt with these counts (View.Declines) stands on,
+// or would ask for once more under the same key. The others were replaced since: a provider
+// gets another key for what stands in their place, and giving them back took nothing from it.
+func (m *UndoMark) held(declines map[string]int) []UndoneCall {
+	if m == nil {
+		return nil
+	}
+	var out []UndoneCall
+	for _, c := range m.Calls {
+		if c.isOf(c.Identity, WithDecline(c.Identity, declines[c.Identity])) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// UndoHolds reports whether an undo holds the current attempt, so that a resume of it is
+// refused, and which of its calls that undo gives back. An undo of a call or a child that
+// NextKey had replaced before holds nothing: the attempt does not build on that one.
+func (v View) UndoHolds() (calls []UndoneCall, holds bool) {
+	calls = v.Undone.held(v.Declines)
+	return calls, v.Undone != nil && (v.Undone.Whole || len(calls) > 0)
 }
 
 // UndoBegan reports whether an undo of the run began, in whichever attempt. What came of it
@@ -25,10 +76,12 @@ func (v View) UndoBegan() bool {
 	return v.Undone != nil || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.Undone != nil })
 }
 
-// undoBegan reports whether an undo that was to give back the call with this identity, made
-// in this attempt, began: in the attempt itself or in a later one.
-func (v View) undoBegan(identity string, attempt int) bool {
-	names := func(m *UndoMark) bool { return m != nil && slices.Contains(m.Calls, identity) }
+// undoBegan reports whether an undo that was to give back the call with this identity, sent
+// under key in this attempt, began: in the attempt itself or in a later one.
+func (v View) undoBegan(identity, key string, attempt int) bool {
+	names := func(m *UndoMark) bool {
+		return m != nil && slices.ContainsFunc(m.Calls, func(c UndoneCall) bool { return c.isOf(identity, key) })
+	}
 	return identity != "" && (names(v.Undone) || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.N >= attempt && names(a.Undone) }))
 }
 
@@ -56,27 +109,33 @@ func (st *RunState) markUndone(more *UndoMark) error {
 }
 
 // forgetUndoneAbove takes the call that leads to st, which was started anew alone, out of
-// the marks of the runs above. It stops at the first run that still has one: another undo
-// gave something back below it. A marked run is at no work, so no lease is broken by this.
+// the marks of the runs above. It stops at the first run that an undo still holds: another one
+// gave something back below it. It stops too where st is a child that NextKey replaced, since
+// the runs above do not build on that one. A marked run is at no work, so no lease is broken by
+// this.
 func (st *RunState) forgetUndoneAbove(tx Tx) error {
 	for child := st; ; {
 		up, err := callerOf(tx, child)
 		if err != nil || up == nil || up.run.Undone == nil {
 			return err
 		}
-		mark := up.run.Undone
-		mark.Calls = slices.DeleteFunc(mark.Calls, func(id string) bool { return id == child.Parent.Identity })
-		if mark.Whole || len(mark.Calls) > 0 {
+		mark, identity := up.run.Undone, child.Parent.Identity
+		isNow := child.Key == "" || child.Key == WithDecline(identity, up.run.Declines[identity])
+		mark.Calls = slices.DeleteFunc(mark.Calls, func(c UndoneCall) bool { return c.isOf(identity, child.Key) && (c.Key != "" || isNow) })
+		if !mark.Whole && len(mark.Calls) == 0 {
+			up.run.Undone = nil
+		}
+		if !isNow || mark.Whole || len(mark.held(up.run.Declines)) > 0 {
 			return nil
 		}
-		up.run.Undone, child = nil, up.run
+		child = up.run
 	}
 }
 
 // freedBy are the calls above st whose runs go on when st stops them no longer, the nearest
 // first, and the one after them, which st did not stop. undone is a run above, the highest,
-// that an undo touched so that none of them may go on: one of them has a mark, or a run above
-// has it with all below it. The call that leads to st counts too, unlike in
+// that an undo touched so that none of them may go on: an undo holds one of them, or gave a run
+// above back with all below it. The call that leads to st counts too, unlike in
 // refuseUndoneAbove: a cancel makes nothing anew, and a reset took it out of the marks before
 // it asks (forgetUndoneAbove).
 func (st *RunState) freedBy(tx Tx) (ups []*caller, undone RunID, err error) {
@@ -92,7 +151,7 @@ func (st *RunState) freedBy(tx Tx) (ups []*caller, undone RunID, err error) {
 				return ups, "", nil
 			}
 		}
-		if m := up.run.Undone; m != nil && (m.Whole || goesOn) {
+		if m := up.run.Undone; m != nil && (m.Whole || goesOn && len(m.held(up.run.Declines)) > 0) {
 			undone = up.run.Run
 		}
 		child = up.run
@@ -115,7 +174,7 @@ func (v View) refuseUndoneAbove(read ReadRun) error {
 		}
 		freed = freed && up.Status == RunChanged
 		if m := up.Undone; m != nil {
-			others := slices.DeleteFunc(slices.Clone(m.Calls), func(id string) bool { return id == child.Parent.Identity })
+			others := slices.DeleteFunc(m.held(up.Declines), func(c UndoneCall) bool { return c.isOf(child.Parent.Identity, child.Key) })
 			switch {
 			case m.Whole:
 				why = append(why, Blocker{
@@ -154,14 +213,18 @@ func (v View) refuseUndone(top RunID, why []Blocker, again *ResetRequest) error 
 
 // checkResumeUndone refuses to let a run go on over calls that an undo gave back.
 func (v View) checkResumeUndone(read ReadRun) error {
-	if v.Undone == nil {
+	calls, holds := v.UndoHolds()
+	if !holds {
 		return v.refuseUndoneAbove(read)
+	}
+	if len(calls) == 0 { // of the whole run, and what stands in it now was left to a person
+		calls = v.Undone.Calls
 	}
 	top, err := v.top(read)
 	if err != nil {
 		return err
 	}
-	why := Blocker{Text: "an undo of this run began, and may have given back " + v.undoneCalls(v.Undone.Calls) + ", which a resume would build on"}
+	why := Blocker{Text: "an undo of this run began, and may have given back " + v.undoneCalls(calls) + ", which a resume would build on"}
 	return v.refuseUndone(top.Run, []Blocker{why}, nil)
 }
 
@@ -173,11 +236,9 @@ func (p *planner) checkUndone() error {
 	if err := v.refuseUndoneAbove(p.read); err != nil {
 		return err
 	}
-	if v.Undone == nil {
-		return nil
-	}
-	old := slices.DeleteFunc(slices.Clone(v.Undone.Calls), func(id string) bool {
-		return p.next[id] && !slices.ContainsFunc(p.calls, func(r Record) bool { return r.Request == id && !p.runsAgain(r) })
+	held := v.Undone.held(v.Declines)
+	old := slices.DeleteFunc(slices.Clone(held), func(c UndoneCall) bool {
+		return p.next[c.Identity] && !slices.ContainsFunc(p.calls, func(r Record) bool { return r.Request == c.Identity && !p.runsAgain(r) })
 	})
 	if len(old) == 0 {
 		return nil
@@ -187,13 +248,13 @@ func (p *planner) checkUndone() error {
 		return err
 	}
 	why := Blocker{Text: "an undo of this run began, and may have given back " + v.undoneCalls(old) + ", which this reset would keep, or ask for under the old key"}
-	return v.refuseUndone(top.Run, []Blocker{why}, p.anewAfterUndo())
+	return v.refuseUndone(top.Run, []Blocker{why}, p.anewAfterUndo(held))
 }
 
 // anewAfterUndo is the reset nearest to the one asked for that makes every call an undo gave
-// back anew; nil when there is none.
-func (p *planner) anewAfterUndo() *ResetRequest {
-	names, known := p.view.undoneNames(p.view.Undone.Calls)
+// back anew; nil when there is none. held are those calls.
+func (p *planner) anewAfterUndo(held []UndoneCall) *ResetRequest {
+	names, known := p.view.undoneNames(held)
 	if !known {
 		return nil
 	}
@@ -213,14 +274,13 @@ func (p *planner) anewAfterUndo() *ResetRequest {
 	return &again
 }
 
-// undoneNames are the names that NextKey takes for the calls with these identities, in
-// their order. known is false when one has none: it is of an ended generation, or another
+// undoneNames are the names that NextKey takes for these calls, sorted. known is false when one has none: it is of an ended generation, or another
 // request has its place.
-func (v View) undoneNames(identities []string) (names []string, known bool) {
+func (v View) undoneNames(undone []UndoneCall) (names []string, known bool) {
 	calls := v.callsByKey()
 	known = true
-	for _, id := range identities {
-		name := ""
+	for _, c := range undone {
+		id, name := c.Identity, ""
 		if id == BodyKey(v.Instance) {
 			name = FromBody
 		}
@@ -250,9 +310,9 @@ func (v View) undoneNames(identities []string) (names []string, known bool) {
 	return names, known
 }
 
-// undoneCalls are the calls with these identities in words.
-func (v View) undoneCalls(identities []string) string {
-	names, known := v.undoneNames(identities)
+// undoneCalls are these calls in words.
+func (v View) undoneCalls(undone []UndoneCall) string {
+	names, known := v.undoneNames(undone)
 	if !known {
 		names = append(names, "a call of an earlier attempt or generation")
 	}

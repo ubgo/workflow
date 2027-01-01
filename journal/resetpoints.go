@@ -90,7 +90,7 @@ func (v View) ResetPoints(read ReadRun) ([]ResetPoint, error) {
 
 // warnOfUndo adds to each point that the calls of the attempt may be given back by now.
 func (v View) warnOfUndo(points []ResetPoint) []ResetPoint {
-	if v.Undone != nil {
+	if _, holds := v.UndoHolds(); holds {
 		for i := range points {
 			points[i].Why += ". An undo of this run began, so a reset may be refused: the refusal names the ways on"
 		}

@@ -245,7 +245,7 @@ func (p *planner) notesOnDone() (notes []string) {
 			continue
 		case told[id]:
 			if s.Attempt != v.Attempt {
-				olders.add(id, cmp.Or(r.Key, "the body"), s, v.mayBeGivenBack(s))
+				olders.add(id, cmp.Or(r.Key, "the body"), s, v.doubtOf(s))
 			}
 			continue
 		case s.Attempt == v.Attempt: // PlannedCall shows it, but not what an older try of its effect did
@@ -277,8 +277,8 @@ type olderTries struct {
 }
 
 // add counts s, which stands, under id, when it had no key. name is what a note calls it, and
-// back says that it may have been given back.
-func (o *olderTries) add(id, name string, s Stand, back bool) {
+// doubt is what View.doubtOf says of it.
+func (o *olderTries) add(id, name string, s Stand, doubt string) {
 	if s.sent != "" || !s.happened() || s.Record.Kind == KindCall || s.Record.Kind == KindSpawn {
 		return
 	}
@@ -288,11 +288,7 @@ func (o *olderTries) add(id, name string, s Stand, back bool) {
 	if o.names[id] == "" {
 		o.ids, o.names[id] = append(o.ids, id), name
 	}
-	at := strconv.Itoa(s.Attempt)
-	if back {
-		at += " (it may have been given back)"
-	}
-	o.attempts[id] = append(o.attempts[id], at)
+	o.attempts[id] = append(o.attempts[id], strconv.Itoa(s.Attempt)+doubt)
 }
 
 // notes has a line for each place, with every older attempt that did it.
@@ -460,7 +456,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		id := cmp.Or(s.effect, g.withoutKey(r))
 		if isTold(told, id, s.happened()) {
-			olders.add(id, name, s, v.mayBeGivenBack(s))
+			olders.add(id, name, s, v.doubtOf(s))
 			continue
 		}
 		told[id] = s.happened()
@@ -503,6 +499,26 @@ func (v View) stateOf(s Stand) string {
 	}
 	return "may have happened"
 }
+
+// doubtWords are what stands behind the name of something in a list of what stands, when it may
+// have been given back: because an undo of it began, or a compensation of it is unsure. "" for
+// neither. Who makes such a list asks doubtOf or Standing.doubt, or a person gives back by hand
+// what is back already.
+func doubtWords(undoBegan, isUnsure bool) string {
+	switch {
+	case undoBegan:
+		return " (an undo of that began: undo.Plan says what came of it)"
+	case isUnsure:
+		return " (it may have been given back)"
+	}
+	return ""
+}
+
+// doubtOf are the doubtWords of something that the run did.
+func (v View) doubtOf(s Stand) string { return doubtWords(s.UndoBegan, v.mayBeGivenBack(s)) }
+
+// doubt are the doubtWords of something that the run or a run below it did.
+func (s Standing) doubt() string { return doubtWords(s.UndoBegan, s.Word == UndoneUnknown) }
 
 // mayBeGivenBack reports whether a compensation speaks of what stands there, and nobody knows
 // whether it did it.
@@ -652,9 +668,9 @@ func (s Standing) madeAgain(told map[string]bool) string {
 	}
 	told[id] = s.happened()
 	if s.happened() {
-		return what + " of it is done, and is made again under a new key"
+		return what + " of it is done" + s.doubt() + ", and is made again under a new key"
 	}
-	return "nobody knows whether " + what + " of it happened, and it is made again under a new key"
+	return "nobody knows whether " + what + " of it happened" + s.doubt() + ", and it is made again under a new key"
 }
 
 // notesOnLeft say of each Call and Spawn whose input may change what its children

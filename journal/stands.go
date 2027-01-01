@@ -109,7 +109,7 @@ func (v View) Stands() []Stand {
 			}
 			x := at
 			x.Record, x.Done, x.GivenBack = r, r.Status == StatusDone, v.isGivenBack(r, s)
-			x.UndoBegan = v.undoBegan(r.Request, s.Attempt)
+			x.UndoBegan = v.undoBegan(r.Request, s.SentKey(r), s.Attempt)
 			if r.hasMatchedKey() {
 				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
 				read, again := later[x.effect]
