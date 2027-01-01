@@ -46,7 +46,7 @@ type pass struct {
 	fault   atomic.Pointer[error]
 	hooked  atomic.Pointer[hookPanic] // host code panicked: nothing more is saved (hook.go)
 	faulted chan struct{}
-	closed  atomic.Bool
+	closed  atomic.Bool // the pass is over: nothing more is saved, and no call begins
 
 	mu       sync.Mutex // guards what follows; each of the three types says what it does not
 	crew     crew       // the goroutines
@@ -354,9 +354,10 @@ func (p *pass) setFault(err error) {
 	p.setFaultLocked(err)
 }
 
-// setFaultLocked keeps the first fault: from then on no call runs.
+// setFaultLocked keeps the first fault: from then on no call runs. What a branch that was
+// given up does is no fault of the pass, which ends as it was.
 func (p *pass) setFaultLocked(err error) {
-	if p.fault.CompareAndSwap(nil, &err) {
+	if !p.closed.Load() && p.fault.CompareAndSwap(nil, &err) {
 		close(p.faulted)
 	}
 	p.crew.cond.Broadcast()

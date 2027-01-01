@@ -607,6 +607,46 @@ func TestAHistoryHasAnUpperBound(t *testing.T) {
 	}
 }
 
+// putless is a journal that counts what reaches it.
+type putless struct {
+	journal.Journal
+	puts int
+}
+
+func (j *putless) Put(context.Context, journal.RunID, journal.Lease, ...journal.Record) error {
+	j.puts++
+	return nil
+}
+
+// A branch is blocked on a body that parked. Once the pass gave it up, another worker may
+// have the run: a branch that wakes then begins no call and saves nothing, and the pass ends
+// as it was, with no fault of its own.
+func TestABranchThatWasGivenUpBeginsNothing(t *testing.T) {
+	j := &putless{}
+	p := newPass(t.Context(), journal.PassRequest{Journal: j, Grace: time.Millisecond}, flowSettings{name: "f"})
+	release, err := p.enterCall()
+	if err != nil {
+		t.Fatalf("the setting: a pass that goes on refuses a call: %v", err)
+	}
+	release()
+	if err := p.put(journal.Record{Key: "before#0"}); err != nil || j.puts != 1 {
+		t.Fatalf("the setting: a pass that goes on saves a record: %v, %d puts", err, j.puts)
+	}
+	p.crew.waitParked(make(chan struct{})) // the branch never ends
+	if !p.crew.abandoned {
+		t.Fatal("the setting: the branch was not given up")
+	}
+	if _, err := p.enterCall(); !errors.Is(err, journal.ErrLeaseLost) {
+		t.Errorf("a call of the branch: %v, want ErrLeaseLost", err)
+	}
+	if err := p.put(journal.Record{Key: "after#0"}); !errors.Is(err, journal.ErrLeaseLost) || j.puts != 1 {
+		t.Errorf("a record of the branch: %v, and %d puts; want ErrLeaseLost and the 1 before", err, j.puts)
+	}
+	if f := p.fault.Load(); f != nil {
+		t.Errorf("the pass ends with the fault %v of a branch that it gave up", *f)
+	}
+}
+
 // A call that gives something back is at work, or waits for its next try, when new code sends
 // it without its key. It may have worked, and the provider could not tell the next one from it.
 func TestARefundInFlightKeepsItsKey(t *testing.T) {

@@ -222,9 +222,6 @@ func asksAnew(old journal.Record, made bool, r journal.Record) bool {
 
 // put saves a record under the pass's lease and shows it to the observer.
 func (p *pass) put(r journal.Record) error {
-	if p.closed.Load() {
-		return p.halt(journal.ErrLeaseLost)
-	}
 	if err := p.hostPanicked(); err != nil {
 		return err
 	}
@@ -235,6 +232,10 @@ func (p *pass) put(r journal.Record) error {
 		r.Codec = p.codec.Name()
 	}
 	p.mu.Lock()
+	if p.closed.Load() {
+		p.mu.Unlock()
+		return p.halt(journal.ErrLeaseLost)
+	}
 	if old, made := p.history.recs[r.Key]; asksAnew(old, made, r) {
 		if err := p.checkOwed(r.Key, r.Compensates, r); err != nil {
 			p.mu.Unlock()

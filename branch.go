@@ -311,9 +311,18 @@ func (c *crew) watchStall() {
 
 // enterCall counts a call as in flight, until release, and then asks whether the
 // pass still goes on: one that was stopped, or gives its run back, waits for the
-// calls it counts, so a call is counted before anybody hears of it.
+// calls it counts, so a call is counted before anybody hears of it. A branch that the
+// pass has given up makes no call any more.
 func (p *pass) enterCall() (release func(), err error) {
-	p.crew.inflight.Add(1)
+	p.mu.Lock()
+	closed := p.closed.Load()
+	if !closed {
+		p.crew.inflight.Add(1)
+	}
+	p.mu.Unlock()
+	if closed {
+		return nil, p.halt(journal.ErrLeaseLost)
+	}
 	release = func() { p.crew.inflight.Add(-1) }
 	if ie := p.interrupted(); ie != nil || p.fault.Load() != nil {
 		release()
@@ -334,7 +343,9 @@ func (c *crew) endCall() {
 // waitParked waits for the branches of a body that parked. A branch may be
 // blocked on the body through plain Go, and then never ends in this pass; so
 // once no call has run for the grace, the branches left are abandoned. Their
-// finished calls are saved, and the next pass runs them again over those.
+// finished calls are saved, and the next pass runs them again over those. The pass
+// closes in the same hold of p.mu in which it sees that no call runs, so a branch
+// that wakes in that instant begins none beside the next pass.
 func (c *crew) waitParked(settled <-chan struct{}) {
 	p := c.p
 	tick := time.NewTicker(max(p.grace/50, time.Millisecond))
@@ -358,6 +369,7 @@ func (c *crew) waitParked(settled <-chan struct{}) {
 		}
 		if time.Since(idle) >= p.grace {
 			c.abandoned = true
+			p.closed.Store(true)
 			p.mu.Unlock()
 			return
 		}
