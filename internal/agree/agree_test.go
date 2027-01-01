@@ -160,3 +160,35 @@ func kinds(ctx context.Context, t *testing.T, store journal.InlineStore) (kinds 
 	}
 	return kinds
 }
+
+// older is a store in which the order had a generation before, whose history was deleted.
+type older struct {
+	journal.InlineStore
+	line journal.PrunedStretch
+}
+
+func (o older) View(ctx context.Context, run journal.RunID) (journal.View, error) {
+	v, err := o.InlineStore.View(ctx, run)
+	if err == nil && run == "o" {
+		v.Generation = 2
+		v.Past = append(slices.Clone(v.Past), journal.Stretch{Instance: "before", Generation: 1, Attempt: 1, Continued: true, Pruned: &o.line})
+	}
+	return v, err
+}
+
+// An order that did nothing since its history was deleted fails for good: that is a lie when
+// something of the deleted history stands.
+func TestADeletedGenerationIsHeldToTheErrorOfARun(t *testing.T) {
+	ctx, store := context.Background(), journal.NewMemoryJournal()
+	order := workflow.Define("order", func(workflow.Ctx, string) (string, error) { return "", workflow.Permanent(errors.New("no parcel")) })
+	if _, err := workflow.RunInline(ctx, order, "o1", workflow.Store(store), workflow.RunIDOf("o")); !workflow.IsPermanent(err) {
+		t.Fatalf("setting: %v", err)
+	}
+	if got := kinds(ctx, t, older{store, journal.PrunedStretch{Stood: true, NothingLeft: true, Instance: "before"}}); len(got) > 0 {
+		t.Errorf("nothing of it is left, and the check says %q", got)
+	}
+	want := "the error of the run is permanent, and Standings says that something is left"
+	if got := kinds(ctx, t, older{store, journal.PrunedStretch{Stood: true, Instance: "before"}}); !slices.Contains(got, want) {
+		t.Errorf("something of it stands, and the check says %q, want %q", got, want)
+	}
+}

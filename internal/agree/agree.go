@@ -53,14 +53,15 @@ type Contradiction struct{ Kind, How string }
 // every run.
 type Report struct {
 	Found []Contradiction
-	Asked []string // AskedUndo, AskedReset, AskedError
+	Asked []string // AskedUndo, AskedReset, AskedError, AskedPruned
 }
 
 // Who a Report says was asked.
 const (
-	AskedUndo  = "undo was asked about the history"
-	AskedReset = "a reset was asked about the history"
-	AskedError = "the error of the run was held to the history"
+	AskedUndo   = "undo was asked about the history"
+	AskedReset  = "a reset was asked about the history"
+	AskedError  = "the error of the run was held to the history"
+	AskedPruned = "undo was asked about a history of which a part was deleted"
 )
 
 // thing is one effect outside: a charge or a refund, with all its tries.
@@ -99,12 +100,28 @@ const (
 type history struct {
 	things []*thing
 	views  map[journal.RunID]journal.View
-	pruned bool                     // some of it is not there any more
+	gone   bool                     // a run of it is not there any more
+	pruned map[generation]bool      // the generations whose history was deleted
 	live   bool                     // some run may still act
 	late   []string                 // the paths of the runs that went on after the call that started them
 	gaveUp []string                 // the paths of the runs whose newest call was over before they told how they ended
 	paths  map[journal.RunID]string // the calls that lead to each run
 	sent   map[string][]*thing      // the things whose calls carry the request, as the history keeps it
+}
+
+// generation is one of the run that the calls lead to.
+type generation struct {
+	path string
+	n    int
+}
+
+// isPruned reports whether the name leads through a generation whose history was deleted.
+func (h *history) isPruned(name string) bool {
+	parts := strings.Split(name, "/")
+	return slices.ContainsFunc(slices.Collect(maps.Keys(h.pruned)), func(g generation) bool {
+		i := slices.IndexFunc(parts, func(p string) bool { return p == fmt.Sprintf("g%d", g.n) })
+		return i >= 0 && PathOf(strings.Join(parts[:i], "/")) == g.path
+	})
 }
 
 // did is what the saved calls alone say of a thing.
@@ -148,7 +165,7 @@ type caller struct {
 
 // read walks the run and those below it.
 func (q Readers) read(ctx context.Context) (*history, error) {
-	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, sent: map[string][]*thing{}}
+	h := &history{views: map[journal.RunID]journal.View{}, paths: map[journal.RunID]string{}, sent: map[string][]*thing{}, pruned: map[generation]bool{}}
 	return h, h.walk(ctx, q.Store, q.Run, "", false)
 }
 
@@ -158,7 +175,7 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 	}
 	v, err := st.View(ctx, run)
 	if errors.Is(err, journal.ErrNotFound) {
-		h.pruned = true
+		h.gone = true
 		return nil
 	}
 	if err != nil {
@@ -168,7 +185,9 @@ func (h *history) walk(ctx context.Context, st journal.InlineStore, run journal.
 	h.live = h.live || !v.Status.Stopped()
 	parts := []journal.Stretch{{Generation: v.Generation, Attempt: v.Attempt, Records: v.Records, Children: v.Children, Declines: v.Declines}}
 	for _, s := range slices.Backward(v.Past) {
-		h.pruned = h.pruned || s.Pruned != nil
+		if s.Pruned != nil {
+			h.pruned[generation{PathOf(prefix), s.Generation}] = true
+		}
 		parts = append(parts, s)
 	}
 	generations, last := 0, map[int]int{}
@@ -330,12 +349,13 @@ type said struct {
 	isPlanned bool // a reset was planned, or refused because something was given back
 }
 
-// Contradict asks all of them. A run that may still act, or some history that was deleted, is not
-// asked about: there the readers may each be as careful as they like.
+// Contradict asks all of them. A run that may still act, or one that is gone, is not asked about:
+// there the readers may each be as careful as they like. Of a generation whose history was deleted
+// they know one line, and of the others as much as before.
 func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	var found []Contradiction
 	h, err := q.read(ctx)
-	if err != nil || h.pruned || h.live {
+	if err != nil || h.gone || h.live {
 		return Report{}, err
 	}
 	s := said{standings: map[*thing]string{}, undo: map[*thing]string{}, plans: map[string]bool{}, reasons: map[string]string{}}
@@ -371,7 +391,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	h.holdNotes(&s, say)
 	isHeld := h.holdError(h.views[q.Run], &s, say)
 	var asked []string
-	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: s.isPlanned, AskedError: isHeld} {
+	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: s.isPlanned, AskedError: isHeld, AskedPruned: isAsked && len(h.pruned) > 0} {
 		if is {
 			asked = append(asked, who)
 		}
@@ -657,7 +677,7 @@ func (h *history) isCurrent(run journal.RunID, t *thing) bool {
 // bodyAt is what Standings says of the body of a plain job at the path.
 func (s *said) bodyAt(path string) (words []journal.Standing) {
 	for _, x := range s.all {
-		if x.Record.Key == "" && PathOf(x.Path) == path {
+		if x.Body() && PathOf(x.Path) == path {
 			words = append(words, x)
 		}
 	}
@@ -725,7 +745,7 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 			}
 		}
 		path := PathOf(bare)
-		if strings.Contains(bare, " ") || !h.isPlace(path, s) {
+		if strings.Contains(bare, " ") || !h.isPlace(path, s) || h.isPruned(bare) {
 			isWhole = false // a generation that is gone, or the words of a run below, of its own calls
 			continue
 		}
@@ -745,8 +765,8 @@ func (h *history) holdError(v journal.View, s *said, say func(t *thing, kind, ho
 	return true
 }
 
-// allLeft are the things, and the bodies of plain jobs, of which Standings says that they stand, or
-// may, where the run can know it.
+// allLeft are the things, the bodies of plain jobs and the deleted generations of which Standings
+// says that they stand, or may, where the run can know it.
 func (h *history) allLeft(s *said) (left []*thing) {
 	for _, t := range h.things {
 		if word := s.standings[t]; word != nothing && word != givenBack && !isAround(t.path, h.late...) {
@@ -755,7 +775,11 @@ func (h *history) allLeft(s *said) (left []*thing) {
 	}
 	for _, x := range s.all {
 		if at := PathOf(x.Path); x.Record.Key == "" && isOpen(x) && !isAround(at, h.late...) {
-			left = append(left, bodyOf(at))
+			t := bodyOf(at)
+			if x.Pruned {
+				t.action, t.isBody = fmt.Sprintf("what generation %d did, whose history was deleted", x.Generation), false
+			}
+			left = append(left, t)
 		}
 	}
 	return left
