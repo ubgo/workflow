@@ -28,6 +28,8 @@ var requestReaders = map[string]string{
 	"journal/plan.go standIn":             "what NextKey names, whoever sent it",
 	"journal/plannotes.go asking":         "a line for a person on what NextKey names, whoever sent it",
 	"journal/stands.go isAskedFor":        "NextKey gives the request a new key, whoever sent it",
+	"journal/undone.go checkUndone":       "a call that an undo gives back, by the identity undo wrote down, and every call with it has to run again",
+	"journal/undone.go undoneNames":       "what NextKey names, whoever sent it",
 }
 
 // TestEveryReaderOfARequestWasLookedAt: a new comparison of requests needs a look at what
