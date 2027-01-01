@@ -18,7 +18,7 @@ import (
 )
 
 // TestNoStatementWalksAllRuns (SQLite): no statement that the conformance suite makes the
-// store send reads every run to find a few, by its plan and not by its time. Without
+// store send reads every run, or every record of them, to find a few, by its plan and not by its time. Without
 // statistics SQLite chooses between two indexes by little things, such as how wide the table
 // is and how long a list: one more column made each look for the children of a run walk all
 // runs. So each statement is planned with lists of several lengths, on the table as it is and
@@ -46,8 +46,13 @@ func TestNoStatementWalksAllRuns(t *testing.T) {
 			}
 			if c.rows {
 				cloneRun(t, r.s, runs, string(r.done("", false)), 20_000)
-				if _, err := db.Exec("ANALYZE"); err != nil {
-					t.Fatal(err)
+				for _, q := range []string{ // most runs have a key, and half of them are children
+					"UPDATE " + runs + " SET key_ref = 'k' || rowid, parent = CASE WHEN rowid % 2 = 0 THEN 'p' || (rowid / 10) END WHERE id LIKE 'c%'",
+					"ANALYZE",
+				} {
+					if _, err := db.Exec(q); err != nil {
+						t.Fatal(err)
+					}
 				}
 				db.SetMaxIdleConns(0) // a connection to SQLite reads the statistics when it opens
 				db.SetMaxIdleConns(1)
@@ -55,7 +60,7 @@ func TestNoStatementWalksAllRuns(t *testing.T) {
 			for _, q := range sent {
 				for _, n := range []int{1, 2, 4, 50, 256} {
 					long := withLists(q, n)
-					if line := walksRuns(t, db, runs, long); line != "" {
+					if line := walksAll(t, db, []string{runs, e.Table(r.loc, "records")}, long); line != "" {
 						t.Errorf("with lists of %d: %q in the plan of\n%s", n, line, q)
 						break
 					}
@@ -68,8 +73,10 @@ func TestNoStatementWalksAllRuns(t *testing.T) {
 	}
 }
 
-// walksOnPurpose are parts of the statements that do read all runs, each with the reason.
-var walksOnPurpose = map[string]string{}
+// stillWalks are parts of the statements that do read all runs, each with the reason.
+var stillWalks = map[string]string{
+	"SELECT b.id, c.rev, c.data": "openBelow, for a prune of old generations: SQLite turns its joins round",
+}
 
 // sentStatements are the statements on the runs table that the conformance suite makes the
 // store send, each once, with lists of one.
@@ -108,20 +115,24 @@ func withLists(q string, n int) string {
 	return aList.ReplaceAllString(q, "("+strings.TrimSuffix(strings.Repeat("?, ", n), ", ")+")")
 }
 
-// walksRuns is the line in the plan of q that reads all runs: one that goes through the
-// table or an index of it from end to end, or that looks into an index for what nearly
+// walksAll is the line in the plan of q that reads all of one of the tables: one that goes
+// through it or an index of it from end to end, or that looks into an index for what nearly
 // every run has (pruned and paused are 0) and for nothing else. "" when there is none.
-func walksRuns(t *testing.T, db *sql.DB, runs, q string) string {
+func walksAll(t *testing.T, db *sql.DB, tables []string, q string) string {
 	t.Helper()
-	for part := range walksOnPurpose {
+	for part := range stillWalks {
 		if strings.Contains(q, part) {
 			return ""
 		}
 	}
-	names := map[string]bool{runs: true}
-	for _, m := range regexp.MustCompile(regexp.QuoteMeta(runs)+`"?(?: AS)? (\w+)`).FindAllStringSubmatch(q, -1) {
-		names[m[1]] = true
+	names := map[string]bool{}
+	for _, table := range tables {
+		names[table] = true
+		for _, m := range regexp.MustCompile(regexp.QuoteMeta(table)+`"? (\w+)`).FindAllStringSubmatch(q, -1) {
+			names[m[1]] = true
+		}
 	}
+	firsts := len(firstEntry.FindAllString(q, -1))
 	rows, err := db.Query("EXPLAIN QUERY PLAN "+q, make([]any, strings.Count(q, "?"))...)
 	if err != nil {
 		t.Fatalf("%v: the plan of\n%s", err, q)
@@ -138,7 +149,11 @@ func walksRuns(t *testing.T, db *sql.DB, runs, q string) string {
 		if len(word) < 2 || !names[word[1]] {
 			continue
 		}
-		if word[0] == "SCAN" || findsNothing.MatchString(line) {
+		if word[0] == "SCAN" && strings.Contains(line, " INDEX ") && firsts > 0 {
+			firsts--
+			continue
+		}
+		if bad == "" && (word[0] == "SCAN" || findsNothing.MatchString(line)) {
 			bad = line
 		}
 	}
@@ -147,5 +162,9 @@ func walksRuns(t *testing.T, db *sql.DB, runs, q string) string {
 	}
 	return bad
 }
+
+// firstEntry is where a walk from one value of an index to the next begins: the plan calls
+// the read of the first entry a scan.
+var firstEntry = regexp.MustCompile(`\(SELECT ([\w, ]+) FROM \S+( WHERE \w+ IS NOT NULL)?\s+ORDER BY [\w, ]+ LIMIT 1\)`)
 
 var findsNothing = regexp.MustCompile(`\((pruned|paused)=\?( AND (pruned|paused)=\?)*\)$`)
