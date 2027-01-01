@@ -497,6 +497,34 @@ func (b goingBack) childBlockers() (why []Blocker, err error) {
 	return why, nil
 }
 
+// movedItems says of each item that an earlier attempt gave to a Spawn that stays, and whose
+// child gave something back, that another Spawn with the same id, which is made again, cannot
+// have it: the start of that child would be refused. Only the next attempt knows its list, so
+// the plan does not refuse.
+func (b goingBack) movedItems() (notes []string, err error) {
+	if b.read == nil {
+		return nil, nil
+	}
+	for _, s := range b.v.stretches() {
+		for _, l := range s.Children {
+			id, _, _ := strings.Cut(l.Record, "#")
+			again := slices.IndexFunc(b.calls, func(r Record) bool { return r.Seq >= b.from.Seq && r.Kind == KindSpawn && r.ID == id })
+			has := slices.ContainsFunc(b.v.Children, func(now ChildLink) bool { return now.Identity == l.Identity })
+			if s.Instance != b.v.Instance || again < 0 || has || !b.isKept(l.Record) || b.asksFor(l.Identity) {
+				continue
+			}
+			what, err := findGivenBack(b.read, l.Run, b.v.pathTo("", s, l))
+			if err != nil {
+				return nil, err
+			}
+			if what.Text != "" {
+				notes = append(notes, fmt.Sprintf("%s: if %s asks for that item now, the start of its child is refused and the run stops", what.Text, b.calls[again].Key))
+			}
+		}
+	}
+	return notes, nil
+}
+
 // couldUndoTwice says what a run that is part of a compensation would do a
 // second time with nothing to match it by. Its Text is "" when there is
 // nothing: of its own work first, then of the runs below it.
@@ -599,6 +627,12 @@ func (p *planner) checkForwardOnly(out *ResetPlan) error {
 	out.Notes = found.notes
 	if err != nil {
 		return err
+	}
+	if len(found.why) == 0 {
+		moved, err := b.movedItems()
+		if out.Notes = append(out.Notes, moved...); err != nil {
+			return err
+		}
 	}
 	if len(found.why) == 0 && len(p.view.ofGeneration(p.view.Instance)) == 0 {
 		return nil

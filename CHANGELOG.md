@@ -147,6 +147,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - While a hash key changes, two starts of one key with the same input, one on a host with the old key in use and one with the new, could be `ErrKeyConflict`. The second is `ErrExists` now.
 - `sqlstore/outbox`: on SQLite, `Requeue`, `ListDead`, `Flush` and the `Stop` of a relay waited without an end while the app held the only connection of the pool. They end with their context now.
 - `journal`: the plan of a reset refuses what the write refuses when a call asks for a child that an earlier attempt had at the place of another call, and that child gave something back, or may have. The plan allowed it, and the run stopped again at that call.
+- `journal`: the plan of a reset says when a `Spawn` that is made again cannot have an item, since the child an earlier attempt made for it gave something back.
 - `journal`: a saved yes to making a child again no longer holds once the child asked for a refund nobody knows about.
 - A `Call` whose `Timeout` was over, and whose process died before it saved that, could fail as "the child was cancelled" in place of `ErrTimeout` when the run was stopped as changed in between. A time that was over before the stop is not moved on any more.
 - `At` with a time after the year 9999, or before the year 0, is `ErrMisuse` at `Start`, on every backend alike, and in `outbox.Write`. `memory` took such a run, and `sqlstore` failed with an error of the JSON package.
