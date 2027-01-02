@@ -43,7 +43,7 @@ func TestWorkersPlayLivesOnSQL(t *testing.T) {
 							t.Parallel()
 							s := e.Open(t, e.Loc(t))
 							c := crew.New(t, s.Backend(), grace, lease)
-							if seed%2 == 0 {
+							if seed%4 == 0 { // each of them waits for two leases
 								c.Hangs()
 							}
 							life := kind.play(t, c, c.Words(throughBackend{s, s.Backend(), &sync.Map{}}), seed)
