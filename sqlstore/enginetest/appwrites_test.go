@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,8 +27,9 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 			t.Parallel()
 			e := enginetest.SQLite()
 			loc := e.Loc(t)
-			ctx, stop := context.WithCancel(context.Background())
+			ctx, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 			var wg sync.WaitGroup
+			var saved atomic.Int64 // writes of the stores
 			defer wg.Wait()
 			defer stop()
 			for range stores {
@@ -43,6 +45,7 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 								t.Errorf("a write of the store: %v", err)
 								return
 							}
+							saved.Add(1)
 						}
 					})
 				}
@@ -52,14 +55,18 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer app.Close()
-			if _, err := app.ExecContext(ctx, "CREATE TABLE orders (id INTEGER PRIMARY KEY)"); err != nil {
-				t.Fatalf("the app's table: %v", err)
-			}
 			var longest time.Duration
 			for i := range writes {
+				// Not in the rest that the write before met: the stores are at work again.
+				seen := saved.Load()
+				until(t, ctx, "the next writes of the stores", func() bool { return saved.Load() >= seen+3 })
+				q := "INSERT INTO orders DEFAULT VALUES"
+				if i == 0 {
+					q = "CREATE TABLE orders (id INTEGER PRIMARY KEY)"
+				}
 				begun := time.Now()
-				if _, err := app.ExecContext(ctx, "INSERT INTO orders DEFAULT VALUES"); err != nil {
-					t.Errorf("write %d of the app, after %v: %v", i, time.Since(begun).Round(time.Millisecond), err)
+				if _, err := app.ExecContext(ctx, q); err != nil {
+					t.Fatalf("write %d of the app, after %v: %v", i, time.Since(begun).Round(time.Millisecond), err)
 				}
 				longest = max(longest, time.Since(begun))
 			}
