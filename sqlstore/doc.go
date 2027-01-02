@@ -89,8 +89,10 @@
 // the write fails with SQLITE_BUSY. Roll its transaction back then and do the whole of it
 // again: nothing of it was saved.
 //
-// The stores of several processes pause at the same moments of the machine's clock. Writes
-// that take longer than such a pause, of the app or of a store, make the waits longer.
+// The stores of several processes pause at the same moments of the machine's clock. When
+// single writes are slow, a tenth of a second and more, the pauses may not meet, and the
+// app waits longer: give its handles busy_timeout(30000) when several processes run
+// workers on one file.
 // With _txlock=immediate the store's own reads take the lock too, so the app waits longer:
 // do not set it for the store's handle. When such a read is refused, the pass ends, and its
 // run goes on after the engine's GiveBackDelay.

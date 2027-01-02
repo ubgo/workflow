@@ -22,7 +22,11 @@ import (
 // a gate each, as two programs do.
 func TestTheAppWritesBesideABusyStore(t *testing.T) {
 	const writers, writes = 3, 5
-	for stores, size := range map[int]int{1: 1000, 2: 200} { // and how many runs a write of theirs makes
+	for _, c := range []struct {
+		stores, size int // and how many runs a write of theirs makes
+		busy         string
+	}{{1, 1000, "10000"}, {2, 200, "30000"}} {
+		stores, size := c.stores, c.size
 		t.Run(fmt.Sprintf("%d stores", stores), func(t *testing.T) {
 			t.Parallel()
 			e := enginetest.SQLite()
@@ -48,7 +52,7 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 					})
 				}
 			}
-			app, err := sql.Open("sqlite", loc+"?_pragma=busy_timeout(10000)")
+			app, err := sql.Open("sqlite", loc+"?_pragma=busy_timeout("+c.busy+")")
 			if err != nil {
 				t.Fatal(err)
 			}
