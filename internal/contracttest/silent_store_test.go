@@ -69,7 +69,8 @@ func (c slowCodec) Marshal(ctx context.Context, i journal.CodecInfo, v any) ([]b
 }
 
 // Once its ctx has ended, RunInline waits ten seconds more for a call of its store or its
-// codec, and no longer. While its ctx lives it waits as long as they take.
+// codec, and no longer. One that answers in that time loses nothing: the run ends well if that
+// was its last call. While its ctx lives RunInline waits as long as they take.
 func TestRunInlineLeavesASilentStore(t *testing.T) {
 	const (
 		ever  = time.Hour
@@ -123,7 +124,7 @@ func TestRunInlineLeavesASilentStore(t *testing.T) {
 				close(st.let)
 				err = <-over
 			}
-			if c.stops && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) || !c.stops && err != nil {
+			if c.takes == ever && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) || c.takes != ever && err != nil {
 				t.Fatalf("RunInline says %v", err)
 			}
 			v, err := mem.View(t.Context(), "ann")
