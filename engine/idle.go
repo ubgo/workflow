@@ -93,7 +93,12 @@ const idleAgain = 10 * time.Millisecond
 // Idle is Worker.Idle for all workers of the engine: it returns when every one
 // of them has nothing to do at the same moment, so work that one worker makes
 // for another is included. It waits also for a worker that was made and not
-// started yet. With no worker made yet it returns at once, so make them before you call it.
+// started yet.
+//
+// Make the workers before the first Idle. With none made yet it returns at once, though work is
+// due. An app that makes them in a goroutine of its own, as a function that serves does, has to
+// say when it has: else the test moves the clock before a schedule is saved, and its first
+// tick never comes.
 //
 // It knows nothing of other engines. Where two of them start runs or send signals to each
 // other, call Idle on each in turn, one round more than the work goes back and forth.
