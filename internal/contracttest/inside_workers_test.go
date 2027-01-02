@@ -185,7 +185,20 @@ func (b *workerStore) Settle(ctx context.Context, l journal.Lease, s journal.Set
 }
 
 func (b *workerStore) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	return around(b, "", "", func() (bool, error) { return b.Backend.Renew(ctx, run, l, d) })
+	return around(b, lives.BeforeRenew, lives.AfterRenew, func() (bool, error) { return b.Backend.Renew(ctx, run, l, d) })
+}
+
+type admitAnswer struct {
+	isIn    bool
+	changes []journal.Change
+}
+
+func (b *workerStore) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
+	out, err := around(b, lives.BeforeAdmit, lives.AfterAdmit, func() (admitAnswer, error) {
+		isIn, changes, err := b.Backend.Admit(ctx, a)
+		return admitAnswer{isIn, changes}, err
+	})
+	return out.isIn, out.changes, err
 }
 
 func (b *workerStore) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {

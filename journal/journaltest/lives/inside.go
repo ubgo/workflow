@@ -28,10 +28,21 @@ const (
 	BeforeSettle InsidePoint = "before a run is given back"
 	AfterSettle  InsidePoint = "after a run is given back"
 	AtCharge     InsidePoint = "while the charge is at work"
+	BeforeAdmit  InsidePoint = "before a slot is asked for"
+	AfterAdmit   InsidePoint = "after a slot was asked for"
+	BeforeRenew  InsidePoint = "before a lease is renewed"
+	AfterRenew   InsidePoint = "after a lease is renewed"
 	Withdrawn    InsidePoint = "when the end of a child was withdrawn"
 )
 
 var insidePoints = []InsidePoint{BeforeBegin, AfterBegin, AfterRead, BeforePut, AfterPut, BeforeSettle, AfterSettle, AtCharge}
+
+var workerPoints = []InsidePoint{BeforeAdmit, AfterAdmit, BeforeRenew, AfterRenew}
+
+// WorkerPoints are the moments of a worker: those of a pass, and those of a slot and a lease.
+func WorkerPoints() []InsidePoint {
+	return append(slices.Clone(insidePoints), workerPoints...)
+}
 
 // What somebody does there.
 const (
@@ -53,7 +64,13 @@ const (
 )
 
 // InsideWorkerStories are those of an order that workers play.
-func InsideWorkerStories() []string { return append(InsideStories(), insideBoth) }
+func InsideWorkerStories() []string {
+	out := append(InsideStories(), insideBoth)
+	for _, p := range workerPoints {
+		out = append(out, "somebody acted "+string(p))
+	}
+	return out
+}
 
 // InsideStories are what some life of a thousand must have come to.
 func InsideStories() []string {
@@ -166,6 +183,9 @@ func insideOf(t testing.TB, st WordStore, run workflow.RunID, seed int64, grace 
 			if m.acts[i].point != AtCharge && m.naps {
 				m.acts[i].nth += r.Intn(12)
 			}
+			if r.Intn(3) == 0 {
+				m.acts[i].point = pick(r, workerPoints...)
+			}
 		}
 		if m.naps && r.Intn(3) == 0 { // the one that two children and a slow charge make possible
 			m.kids = []insideKid{{fails: true}, {waits: true}}
@@ -232,7 +252,7 @@ func (m *insideLife) kid() workflow.Flow[int, string] {
 
 func (m *insideLife) flow() workflow.Flow[string, string] {
 	kid := m.kid()
-	return workflow.Define("inside-order", func(ctx workflow.Ctx, _ string) (string, error) {
+	return m.takesPlace(workflow.Define("inside-order", func(ctx workflow.Ctx, _ string) (string, error) {
 		var items []int
 		for n := range m.kids {
 			items = append(items, n)
@@ -271,7 +291,15 @@ func (m *insideLife) flow() workflow.Flow[string, string] {
 		}
 		m.locked(func() { m.heard = heard })
 		return pay.Get(ctx)
-	})
+	}))
+}
+
+// takesPlace has the order ask for a slot, which is always free, when workers play it.
+func (m *insideLife) takesPlace(order workflow.Flow[string, string]) workflow.Flow[string, string] {
+	if m.host == nil {
+		return order
+	}
+	return order.LimitBy(1, func(string) string { return "till" })
 }
 
 // charge is an action at a provider that knows no key.
