@@ -70,6 +70,7 @@
 //     The driver's errors need a Code() int method that gives the code of SQLite, or a
 //     busy file is not tried again; modernc.org/sqlite is the tested one.
 //
+// The driver must bring SQLite 3.39 or later (IS DISTINCT FROM).
 // With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
 // because a reader outlasted busy_timeout (in any journal mode but WAL) leaves its
 // connection inside the transaction, and the database locked. Before v1.41.0, a
