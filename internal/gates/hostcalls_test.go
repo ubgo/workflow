@@ -27,12 +27,12 @@ type hostCall struct {
 
 const (
 	oneLease = "its ctx ends after one lease"
-	inline   = "RunInline has no lease: its ctx is that of the call, with the Timeout of it, and the docs say so"
+	inline   = "RunInline has no lease: its ctx is that of the call, with the Timeout of it, or ends ten seconds after that of the caller (hostkit.PatientCodec)"
 	noCtx    = "nothing, since it gets no ctx: its doc says what one that blocks holds up"
 	atOnce   = "it answers at once, from memory: its doc asks for that"
 	author   = "nothing: it is code of the flow, which holds its own run, and Drain, as a body does"
 	callers  = "the ctx of the caller"
-	wrapped  = "the wrappers of the engine: bounding, starter and boundedCodec; for RunInline the ctx of its caller"
+	wrapped  = "the wrappers of the engine: bounding, starter and boundedCodec; for RunInline hostkit.PatientStore"
 )
 
 // hostCalls has a line for each piece of such code but the backend's.
@@ -48,7 +48,7 @@ var hostCalls = map[string]hostCall{
 	"engine.maxOf.fn":              {oneLease, []string{"engine/admit.go caps"}},
 	"engine.workerOptions.outside": {oneLease, []string{"engine/admit.go outside", "engine/options.go HeldOutside"}},
 	"journal.Observer": {noCtx, []string{
-		"engine/notice.go notice", "engine/notice.go notify", "engine/notice.go panicOf", "hook.go guardHost", "inline_pass.go notifyAll",
+		"engine/notice.go notice", "engine/notice.go notify", "engine/notice.go observer", "hook.go guardHost", "inline_pass.go notifyAll",
 	}},
 	"journal.PassRequest.Observe": {noCtx, []string{"history.go put", "hook.go guardHost"}},
 	"journal.Hooks": {noCtx + "; that of Before is the try's, which nobody ends for it", []string{
@@ -66,7 +66,7 @@ var hostCalls = map[string]hostCall{
 	"journal.Driver":            {wrapped, nil},
 	"journal.LeaseJudge":        {wrapped, nil},
 	"journal.PassRequest.Clock": {wrapped, nil},
-	"journal.InlineStore":       {callers + " of RunInline", nil},
+	"journal.InlineStore":       {callers + " of RunInline, and ten seconds more (hostkit.PatientStore)", nil},
 	"workflow.Host":             {callers, nil},
 
 	// code of the flow's author

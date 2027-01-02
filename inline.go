@@ -189,9 +189,10 @@ func inTest() bool { return flag.Lookup("test.v") != nil }
 // parks, and a later RunInline with its id continues it. A retry's backoff is
 // always waited for, and with it a sleep that is over before it.
 //
-// When ctx ends, the pass stops, and the run still saves where it stands: that write
-// does not end with ctx. So on a store that does not answer RunInline does not return
-// either; a database driver with a time limit of its own ends it.
+// When ctx ends, the pass stops, and the run still saves where it stands: each call of the
+// store or the codec has ten seconds more. One that does not answer by then is given up, and
+// RunInline returns; what it did not save is made known by the next RunInline of the run, as
+// after a crash. A store that does not watch its own ctx holds RunInline until it answers.
 //
 // Any other error says nothing of what the run did, such as one of the store, of the codec
 // or of ctx: a charge may stand. So IsPermanent is false for it, whoever marked it.
@@ -227,6 +228,10 @@ func runInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts [
 	if _, err := fl.LimitKeys(canon); hostkit.IsLimitKeyError(err) {
 		return zero, err
 	}
+	r.caller = ctx
+	if r.durable {
+		r.store, r.codec = hostkit.PatientStore(ctx, r.store), hostkit.PatientCodec(ctx, r.codec)
+	}
 	req, err := r.request(ctx, fl, canon, writerOf[In](fl.Name(), fl.Version()))
 	if err != nil {
 		return zero, err
@@ -239,7 +244,6 @@ func runInline[In, Out any](ctx context.Context, fl Flow[In, Out], in In, opts [
 	if req.Resume, err = r.resumes(ctx, fl, req.Run); err != nil {
 		return zero, err
 	}
-	r.caller = ctx
 	end, err := r.drive(ctx, fl, req, deadline{})
 	if v := r.hookBug.Load(); v != nil { // the run is settled as it would be without it: the host's bug goes on up
 		panic(*v)
