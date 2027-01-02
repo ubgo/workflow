@@ -163,7 +163,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `journal.ResetPlan.Mark` changes with each try that a waiting call or job of the run makes, as it did for its children. A reset with `Seen` went through though another charge might have been made since the plan was shown.
 - The error of a call whose request changed said "the saved request was done" of a call that was never sent, because its worker had lost its lease just before. It no longer says so.
 - An array input with fewer items than its type holds, such as `[]` for a `[2]Payment`, was taken with the missing payments as 0. It is refused when they have a required field.
-- A signal whose `TypeName` has ` | ` in it is `ErrMisuse`. A reset took what comes after it for the name of another signal, and the wait could pass over its answer.
+- A signal whose `TypeName` has a `|` that stands alone, as in `pay | note`, is `ErrMisuse`. A reset took what comes after it for the name of another signal, and the wait could pass over its answer.
 - `null` for a whole input, signal, list item or map value whose type is a struct with a `workflow:"required"` field was taken, and read as a payment of 0. It counts as `{}` now, so the field is missing. A pointer may be `null` as before.
 - `journal`: a run's page keeps at least its newest 1,000 lines, and at most 2,000. It grew with each reset and each child that was stopped, and every write of the run saves it again.
 - `engine`: a log line about a panic of the app's code has where it came from, as `stack`. It had only the value of the panic.

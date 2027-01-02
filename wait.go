@@ -35,8 +35,8 @@ func (s Signal[T]) Name() string { return s.name }
 
 // TypeName gives the payload type a stable name the author owns. It becomes part of a wait's
 // identity, so changing it stops a waiting run; without one the identity is the signal's name
-// alone, and renaming or moving the Go type changes nothing. It is UTF-8 with no zero byte and
-// no " | ": a wait of any other is ErrMisuse.
+// alone, and renaming or moving the Go type changes nothing. It is UTF-8 with no zero byte, and
+// no word of it is "|" alone: a wait of any other is ErrMisuse.
 func (s Signal[T]) TypeName(name string) Signal[T] {
 	s.typeName = name
 	return s
@@ -225,8 +225,8 @@ func (s source) check(p *pass) error {
 	if err := cmp.Or(validID("signal name", s.name), hostkit.CheckText("the type name of a signal", s.typeName)); err != nil {
 		return err
 	}
-	if strings.Contains(s.typeName, caseBreak) {
-		return fmt.Errorf("%w: the type name of signal %s is %q: %q stands between the signals of a Select", ErrMisuse, s.name, s.typeName, caseBreak)
+	if strings.Contains(" "+s.typeName+" ", caseBreak) { // it stands behind a space, and the next case behind another
+		return fmt.Errorf("%w: the type name of signal %s is %q: a \"|\" alone stands between the signals of a Select", ErrMisuse, s.name, s.typeName)
 	}
 	t, ok := p.accepts[s.name]
 	switch {
