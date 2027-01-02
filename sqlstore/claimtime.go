@@ -111,7 +111,8 @@ func rechecked(wake any, recheck int64) any {
 }
 
 // isOffered reports whether a claim that finds a queued waiter takes it for a slot it was
-// offered. One that no time lets ask again is claimed for nothing else.
+// offered. One that no time lets ask again counts as offered too. It may have been due since
+// the operator who held it died: then one offer too few is out until its admission.
 func isOffered(st *journal.RunState, m *rowMeta) bool {
 	return m.blocked != "" && (m.recheck == 0 || m.claimAt == nanos(st.DueAt))
 }

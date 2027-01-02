@@ -342,10 +342,10 @@ func last(rest []*entry, flow string) {
 	})
 }
 
-// lost notes that e went to another relay, since the lease ended before this one was
-// through. That relay finds what became of the start, and it alone tells the app.
+// lost notes that another relay has e, or had it and was through with it, since the lease of
+// this one ended first. That relay finds what became of the start, and it alone tells the app.
 func (r *Relay) lost(e *entry) {
-	r.o.log.Warn("outbox: the lease ended before the entry was done; another relay has it", "entry", e.id, "flow", e.flow)
+	r.o.log.Warn("outbox: the lease ended before the entry was done; another relay has it or had it", "entry", e.id, "flow", e.flow)
 }
 
 // drop tells the app that e is done and started no run.
