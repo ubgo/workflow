@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"time"
 )
 
 // lane is how a transaction waits at the gate.
@@ -40,6 +41,9 @@ const (
 // the less likely it is to be next, and a renewal could miss its fence time
 // after time.
 //
+// There the gate also rests now and then, so that a write from outside the store gets
+// its turn (rest).
+//
 // A transaction waits here with no connection, until its ctx ends; within a
 // lane the oldest goes first. A transaction of the app's own (StartTx,
 // SettleTx) and other processes are not seen here.
@@ -47,18 +51,22 @@ type gate struct {
 	// bounds is how many work transactions may be in at once, and how many in
 	// all; read at each entry, since the app may change its pool's size.
 	bounds func() (work, all int)
+	rest   *rest // nil: it never rests
 
 	mu    sync.Mutex
 	in    int // transactions let in and not yet out
 	seq   int64
 	lines [laneRenew + 1][]*ticket // the waiting transactions of each lane, oldest first
+	began time.Time                // with a rest: when the transaction that is in was let in
+	again bool                     // the end of a rest is waited for already
 }
 
 // ticket is one waiting transaction: its turn closes when it is let in, and
-// n is its place among all that came.
+// n is its place among all that came. An urgent one does not wait for the end of a rest.
 type ticket struct {
-	turn chan struct{}
-	n    int64
+	turn   chan struct{}
+	n      int64
+	urgent bool
 }
 
 // oneWrite is the bounds of SQLite's one write lock.
@@ -82,7 +90,7 @@ func (g *gate) enter(ctx context.Context, l lane) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	t := &ticket{turn: make(chan struct{})}
+	t := &ticket{turn: make(chan struct{}), urgent: l == laneRenew || endsSoon(ctx)}
 	g.mu.Lock()
 	g.seq++
 	t.n = g.seq
@@ -110,11 +118,23 @@ func (g *gate) leave() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.in--
+	if g.rest != nil {
+		g.rest.busy += time.Since(g.began)
+	}
 	g.admit()
+}
+
+// endsSoon reports whether ctx has too little time left to wait for the end of a rest.
+func endsSoon(ctx context.Context) bool {
+	end, ok := ctx.Deadline()
+	return ok && time.Until(end) < urgentWithin
 }
 
 // admit lets in every waiting transaction there is room for; mu is held.
 func (g *gate) admit() {
+	if g.rest != nil && g.in == 0 && g.isResting() {
+		return
+	}
 	work, all := g.bounds()
 	claims := max(all-1, 1)
 	for g.in < all {
@@ -130,9 +150,44 @@ func (g *gate) admit() {
 		}
 		t := g.lines[l][0]
 		g.lines[l] = slices.Delete(g.lines[l], 0, 1)
-		g.in++
-		close(t.turn)
+		g.letIn(t)
 	}
+}
+
+// letIn lets t in, which is in no lane any more; mu is held.
+func (g *gate) letIn(t *ticket) {
+	g.in++
+	if g.rest != nil {
+		g.began = time.Now()
+	}
+	close(t.turn)
+}
+
+// isResting reports whether the gate rests now. It lets in the oldest urgent transaction
+// then, and has admit called at the end of the rest; mu is held, and no transaction is in.
+func (g *gate) isResting() bool {
+	left := g.rest.left(time.Now())
+	if left == 0 {
+		return false
+	}
+	for l := laneRenew; l >= laneWork; l-- {
+		if i := slices.IndexFunc(g.lines[l], func(t *ticket) bool { return t.urgent }); i >= 0 {
+			t := g.lines[l][i]
+			g.lines[l] = slices.Delete(g.lines[l], i, i+1)
+			g.letIn(t)
+			return true
+		}
+	}
+	if !g.again {
+		g.again = true
+		time.AfterFunc(left, func() {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			g.again = false
+			g.admit()
+		})
+	}
+	return true
 }
 
 // next is the lane to let in after the renewals: the older of the oldest
