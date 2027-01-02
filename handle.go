@@ -127,7 +127,8 @@ func Key(k string) StartOption {
 // also when that one ended long ago, and ErrKeyConflict when the input differs. So
 // a job that shall run again next month needs another key, with the month in it, and so does
 // a new run for an order whose first one was cancelled: that one keeps the key too.
-// A send by key needs KeepKey.
+// A send by key needs KeepKey. The start that made the run decides: one that finds it
+// there, with this option or without, changes nothing.
 func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey = true }) }
 
 // At delays the start until t, which may be as late as the end of the year 9999 (UTC):

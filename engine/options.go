@@ -231,7 +231,9 @@ func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler =
 // its key, also when the run itself was pruned. After that a start with the key
 // makes a new run. 0 or less is the default, 90 days. The key stays as long as the run is
 // there, so KeptKeys matters only where runs are pruned (Retention, Engine.Prune),
-// and only when it is longer than Retention.
+// and only when it is longer than Retention. Of several programs on one database that prune,
+// the shortest KeptKeys counts for the keys of all: give them the same, also where it is the
+// default of one of them.
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
 
 // Retention deletes runs that are done or cancelled when they ended longer ago than d, of

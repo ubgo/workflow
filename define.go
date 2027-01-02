@@ -470,7 +470,8 @@ func ReleaseWhileWaiting() LimitOption {
 // gives LimitBy, or the number of Engine.SetLimit or engine.MaxOf when there is one.
 //
 // Only a Start is skipped. The run of a schedule's tick and a child of Call or Spawn
-// wait in the queue all the same: for a schedule use [SkipIfRunning].
+// wait in the queue all the same: for a schedule use [SkipIfRunning]. The run of a tick
+// counts for a Start only once a worker took it, and not while it is still queued before that.
 func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.skip = true }) }
 
 // LimitBy returns a copy of the flow with a concurrency limit: at most max
@@ -491,7 +492,10 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 //
 // Key and max follow the code and the input. A run that goes on with ContinueAsNew or is
 // moved to another version has the keys that its new input and its new code give, and gives
-// back the others. With Engine.SetLimit the maximum is the one that was set there.
+// back the others. With Engine.SetLimit the maximum is the one that was set there. After a
+// release that changes max, the new one counts from the next run of the key that is let in, or
+// that a start with SkipWhenFull makes. Runs that wait for the key already go on by it from
+// then, so a quiet key keeps them waiting until a run of it is started or ends.
 //
 // For at most n a day, as of a depot that fetches four parcels: LimitBy(n), without
 // ReleaseWhileWaiting, and the run does its work and then sleeps until the day is over. A
@@ -689,7 +693,9 @@ func Misfire(p MisfirePolicy, window time.Duration) ScheduleOption {
 
 // SkipIfRunning skips a tick while the run of an earlier one is queued, works or waits, also
 // between two tries: a Retry of weeks skips the ticks of weeks. A run that failed or stopped
-// as changed does not count. FireAll, which makes a run for each tick, is refused beside it.
+// as changed does not count, and neither does one whose tick came before the schedule had this
+// option: after the release that adds it, one tick may still start beside such a run.
+// FireAll, which makes a run for each tick, is refused beside it.
 func SkipIfRunning() ScheduleOption {
 	return scheduleFunc(func(d *ScheduleDef) { d.SkipIfRunning = true })
 }

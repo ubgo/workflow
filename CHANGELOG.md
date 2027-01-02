@@ -6,6 +6,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Added
 
+- `backendtest`: the cases `pairs/` hold two options together while one of them changes, such as `KeepKey` between two starts of a key, or the default queue of a flow before a delayed run is due. The docs of `LimitBy`, `SkipWhenFull`, `SkipIfRunning`, `KeepKey` and `engine.KeptKeys` say what counts then for the runs that are there.
 - `backendtest`: `Harness.Inline` gives the suite the store that `RunInline` takes over the runs of your backend, and the cases `inline/` hold that no worker takes a run from it. The cases `promises/` hold eight promises that the suite did not ask for, such as that a pause covers a run that is started under it, and that a new revision of a schedule leaves its pause.
 - `journal`: `View.AskedAgain` names the calls of later attempts that may be the same work as what a pruned attempt did.
 - A reset does only what was seen. `journal.ResetPlan.Mark` stands for all that a plan showed, and `journal.ResetRequest.Seen` takes it back: when the run or one of its children has changed since, the reset returns `journal.ErrPlanChanged` and changes nothing. A child could charge between the plan and the reset, and was charged for again without a question.
