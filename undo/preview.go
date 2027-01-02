@@ -39,10 +39,10 @@ type PlannedEffect struct {
 	// also when another run of yours gave it back. Undo does not know of that and calls the
 	// action's Undo, which has to ask what is left. So false does not say that money will move.
 	Undone bool `json:"undone"`
-	// Began says that an undo of it began and has not ended, and nobody knows whether it gave
-	// the effect back: its answer was lost, or it is still at work. Do not show such a payment as
-	// one that stands, and do not give it back by hand. Call Run, which asks again under the
-	// same key, or do what Stuck says. It is false when nobody tried, and when the other side said a clear no.
+	// Began says that an undo of it began, and nobody knows whether it gave the effect back: its
+	// answer was lost, or it is still at work. Do not show such a payment as one that stands, and
+	// do not give it back by hand. Call Run, which asks again under the same key, or do what
+	// Stuck says. It is false when nobody tried, and when the other side said a clear no.
 	Began bool `json:"began,omitempty"`
 	// Stuck says why Run stops at this effect, which leaves those after it as they are, and
 	// what to do: its undo run was cancelled, or stopped as changed, before it gave the
