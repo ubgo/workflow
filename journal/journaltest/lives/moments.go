@@ -37,6 +37,8 @@ const (
 	momentKept       = "a customer was told of a run that was deleted"
 	momentTogether   = "a prune and a start came at one moment"
 	momentRepaired   = "a failed order was repaired from its child"
+	momentCut        = "a try was cut off in a branch of a branch, and did its work all the same"
+	momentLimit      = "the time of a whole order was over"
 	momentDone       = "an order came to its end"
 	momentUndone     = "an order that was done was given back whole"
 	momentRefused    = "~undo asks a person about an order that was done"
@@ -46,7 +48,7 @@ const (
 func MomentStories() []string {
 	out := []string{
 		momentHeard, momentMissed, momentBehind, momentLetterLate, momentCarried, momentNewRound, momentMidCharge,
-		momentAgain, momentGone, momentKept, momentTogether, momentRepaired, momentDone, momentUndone,
+		momentAgain, momentGone, momentKept, momentTogether, momentRepaired, momentCut, momentLimit, momentDone, momentUndone,
 	}
 	out = append(out, momentActs...)
 	for _, p := range WorkerPoints() {
@@ -89,12 +91,15 @@ type MomentState struct {
 // momentRound is how one round went, as its order heard it.
 type momentRound struct {
 	Receipt string `json:"receipt"`
+	Toll    string `json:"toll,omitempty"`
 	Parcel  string `json:"parcel,omitempty"` // "": its time was over, and the charge was given back
 }
 
 // momentPlan is what the life draws for one round.
 type momentPlan struct {
-	charge, ship, wait time.Duration // how long each takes; 0: the order waits for no letter
+	charge, ship, wait time.Duration // how long each takes; a wait of 0: the order waits for no letter; below: its time is over
+	selects            bool          // it waits with a Select
+	toll               int           // 0: none; else a branch in a branch pays one, and as many tries less one are cut off
 	detached           bool          // the child goes on when its time is over
 	stubborn           bool          // the depot does not hear that it should stop
 	fails              bool          // the first time the depot is closed
@@ -135,6 +140,7 @@ type momentLife struct {
 	acts     []insideAct
 	letters  []time.Duration // when they come, after the start
 	byRef    bool            // a later order names no version
+	limit    time.Duration   // of a whole order; 0: none
 	tail     int             // an order ends when it has heard as many
 	later    string          // whether the customer orders once more when all is over, and the old order deleted
 	over     chan struct{}
@@ -148,6 +154,8 @@ type momentLife struct {
 	runs     []*momentRun
 	charges  map[string]*momentEffect
 	parcels  map[string]*momentEffect
+	tolls    map[string]*momentEffect
+	tolled   map[momentItem]int  // how many tries
 	closed   map[momentItem]bool // the depot was closed for it once
 	charging int                 // how many charges are at work
 	shipping map[momentItem]int
@@ -172,14 +180,16 @@ var momentLetters = workflow.NewSignal[int]("letter")
 func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host func(at func(InsidePoint)) MomentHost) Life {
 	r := rand.New(rand.NewSource(seed))
 	m := &momentLife{
-		TB: t, st: st, unit: unit, keep: r.Intn(3) == 0, carries: r.Intn(3) > 0, tail: r.Intn(4), later: pick(r, "", orderAfterPrune, orderBesidePrune), byRef: r.Intn(2) == 0, over: make(chan struct{}),
+		TB: t, st: st, unit: unit, keep: r.Intn(3) == 0, carries: r.Intn(3) > 0,
+		tail: r.Intn(4), later: pick(r, "", orderAfterPrune, orderBesidePrune), byRef: r.Intn(2) == 0, over: make(chan struct{}),
 		times: map[InsidePoint]int{}, charges: map[string]*momentEffect{}, parcels: map[string]*momentEffect{},
+		tolls: map[string]*momentEffect{}, tolled: map[momentItem]int{},
 		closed: map[momentItem]bool{}, shipping: map[momentItem]int{}, count: map[string]int{},
 	}
 	second := func(of ...int) time.Duration { return time.Duration(pick(r, of...)) * unit }
 	for range 1 + r.Intn(3) {
 		m.plan = append(m.plan, momentPlan{
-			charge: second(0, 0, 1, 14), ship: second(0, 9, 10, 10, 10, 11, 25), wait: second(0, 1, 10),
+			charge: second(0, 0, 1, 14), ship: second(0, 9, 10, 10, 10, 11, 25), wait: second(0, 1, 10, -1), selects: r.Intn(2) == 0, toll: r.Intn(4),
 			detached: r.Intn(3) == 0, stubborn: r.Intn(2) == 0, fails: r.Intn(6) == 0,
 		})
 	}
@@ -194,8 +204,12 @@ func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 		a.what = pick(r, momentActs...)
 		m.acts = append(m.acts, a)
 	}
-	m.say("seed %d: the key is kept: %v; rounds %+v; the new release takes over: %v; letters %v, and the end after %d; acts %+v; the customer orders once more: %q",
-		seed, m.keep, m.plan, m.carries, m.letters, m.tail, m.acts, m.later)
+	if r.Intn(5) == 0 {
+		m.limit = second(1, 9, 10, 11, 14, 20, 24, 25, 34)
+	}
+	m.say("seed %d: the key is kept: %v; rounds %+v; the new release takes over: %v; "+
+		"letters %v, and the end after %d; acts %+v; the customer orders once more: %q; an order has %v",
+		seed, m.keep, m.plan, m.carries, m.letters, m.tail, m.acts, m.later, m.limit)
 	m.host = host(m.at)
 	m.play()
 	m.stop()
@@ -241,6 +255,9 @@ func (m *momentLife) order(version int, opts ...workflow.DefineOption) workflow.
 	if version == 2 && m.carries {
 		opts = append(opts, workflow.ContinueFrom(1))
 	}
+	if m.limit > 0 {
+		opts = append(opts, workflow.Timeout(m.limit))
+	}
 	kid := m.kid()
 	fl := workflow.Define("moment-order", func(ctx workflow.Ctx, s MomentState) (MomentState, error) {
 		if workflow.Info(ctx).Version == 2 {
@@ -256,6 +273,7 @@ func (m *momentLife) order(version int, opts ...workflow.DefineOption) workflow.
 			return s, err
 		}
 		charge, _ := workflow.LastCall(ctx)
+		toll := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return m.paysToll(ctx, item) })
 		round := momentRound{Receipt: receipt}
 		limits := []workflow.ChildOption{workflow.Timeout(momentTime * m.unit)}
 		if plan.detached {
@@ -270,9 +288,12 @@ func (m *momentLife) order(version int, opts ...workflow.DefineOption) workflow.
 		case err != nil:
 			return s, err
 		}
+		if round.Toll, err = toll.Get(ctx); err != nil {
+			return s, err
+		}
 		s.Rounds = append(s.Rounds, round)
-		if plan.wait > 0 {
-			n, err := workflow.Wait(ctx, "letter", momentLetters, workflow.Timeout(plan.wait))
+		if plan.wait != 0 {
+			n, err := plan.letter(ctx)
 			switch {
 			case err == nil:
 				s.Letters = append(s.Letters, n)
@@ -301,6 +322,32 @@ func (m *momentLife) kid() workflow.Flow[momentItem, string] {
 	return workflow.Define("moment-kid", func(ctx workflow.Ctx, item momentItem) (string, error) {
 		return workflow.Do(ctx, "ship", momentDepot{m}, item, workflow.Retry(workflow.RetryPolicy{Attempts: 1}))
 	}).LimitBy(2, func(momentItem) string { return "van" }, workflow.ReleaseWhileWaiting())
+}
+
+// paysToll pays the toll of a round in a branch of the branch that it runs in, beside another call. The first tries
+// work for longer than they may, and do not hear that.
+func (m *momentLife) paysToll(ctx workflow.Ctx, item momentItem) (string, error) {
+	if m.plan[item.Round].toll == 0 {
+		return "", nil
+	}
+	pays := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
+		return workflow.Do(ctx, "toll", momentToll{m}, item, workflow.Timeout(m.unit),
+			workflow.Retry(workflow.RetryPolicy{Attempts: 20, Initial: m.unit, Max: m.unit}))
+	})
+	if _, err := workflow.Run(ctx, "look", func(context.Context) (bool, error) { return true, nil }); err != nil {
+		return "", err
+	}
+	return pays.Get(ctx)
+}
+
+// letter waits for a letter as long as the plan says.
+func (p momentPlan) letter(ctx workflow.Ctx) (int, error) {
+	if !p.selects {
+		return workflow.Wait(ctx, "letter", momentLetters, workflow.Timeout(p.wait))
+	}
+	return workflow.Select(ctx, "letter",
+		workflow.On(momentLetters, func(_ workflow.Ctx, n int) (int, error) { return n, nil }),
+		workflow.OnTimeout(p.wait, func(workflow.Ctx) (int, error) { return 0, workflow.ErrTimeout }))
 }
 
 // roundBegins notes a story.
@@ -372,6 +419,7 @@ func (m *momentLife) comesBack(what string, all map[string]*momentEffect, name, 
 const (
 	aCharge = "a charge"
 	aParcel = "a parcel"
+	aToll   = "a toll"
 )
 
 // momentBank charges for a round, and gives that back.
@@ -402,6 +450,36 @@ func (b momentBank) Run(ctx context.Context, item momentItem) (string, error) {
 
 func (b momentBank) Undo(ctx context.Context, _ momentItem, receipt string) error {
 	b.m.locked(func() { b.m.comesBack(aCharge, b.m.charges, receipt, "undo "+callKey(ctx)) })
+	return nil
+}
+
+// momentToll pays a toll.
+type momentToll struct{ m *momentLife }
+
+func (momentToll) Name() string  { return "toll" }
+func (momentToll) Keyed() bool   { return true }
+func (momentToll) CanUndo() bool { return true }
+
+func (b momentToll) Run(ctx context.Context, item momentItem) (string, error) {
+	m, key := b.m, callKey(ctx)
+	var takes time.Duration
+	m.locked(func() {
+		if m.tolled[item]++; m.tolled[item] < m.plan[item.Round].toll {
+			takes = 3 * m.unit
+			m.count[momentCut]++
+		}
+		m.charging++
+	})
+	defer m.locked(func() { m.charging-- })
+	if err := works(ctx, takes, false); err != nil {
+		return "", err
+	}
+	m.locked(func() { m.makes(aToll, m.tolls, item, key) })
+	return key, nil
+}
+
+func (b momentToll) Undo(ctx context.Context, _ momentItem, receipt string) error {
+	b.m.locked(func() { b.m.comesBack(aToll, b.m.tolls, receipt, callKey(ctx)) })
 	return nil
 }
 

@@ -372,7 +372,10 @@ func (m *momentLife) holdOrder(o *momentRun) {
 		})
 	} else {
 		m.locked(func() {
-			if !o.isCancelled {
+			isLate := v.Err != nil && strings.Contains(v.Err.Code, "timeout")
+			if isLate && m.limit > 0 {
+				m.count[momentLimit]++
+			} else if !o.isCancelled {
 				m.lie("an order is cancelled, and nobody asked for it", "%s: %+v", o.id, v.Err)
 			}
 		})
@@ -382,7 +385,7 @@ func (m *momentLife) holdOrder(o *momentRun) {
 
 // holdDeleted holds one that was deleted: only one that is over is. m.mu is held.
 func (m *momentLife) holdDeleted(o *momentRun) {
-	if o.isCancelled {
+	if o.isCancelled || m.limit > 0 {
 		return
 	}
 	for n := range m.plan {
@@ -419,6 +422,9 @@ func (m *momentLife) holdDone(o *momentRun, s MomentState) {
 			m.lie("the time of a child was over, and its charge was not given back", "%v: %v", item, c.backs)
 		case round.Parcel != "" && len(c.backs) != 0:
 			m.lie("a parcel was heard of, and its charge was given back", "%v: %v", item, c.backs)
+		}
+		if p := m.tolls[round.Toll]; m.plan[n].toll > 0 && (p == nil || p.item != item) {
+			m.lie("an order has the toll of another round", "%v: %+v", item, round)
 		}
 		if round.Parcel != "" {
 			if p := m.parcels[round.Parcel]; p == nil || p.item != item {
@@ -487,7 +493,8 @@ func (m *momentLife) isInput(b []byte, item momentItem) bool {
 func (m *momentLife) undoes(o *momentRun, status journal.RunStatus, isSure bool) {
 	bank, _ := undo.Undoable(momentBank{m})
 	depot, _ := undo.Undoable(momentDepot{m})
-	_, err := undo.Run(bg, m.st, o.id, []undo.Action{bank, depot})
+	toll, _ := undo.Undoable(momentToll{m})
+	_, err := undo.Run(bg, m.st, o.id, []undo.Action{bank, depot, toll})
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.say("undo of %s, which is %s: %v", o.id, status, err)
@@ -503,7 +510,7 @@ func (m *momentLife) undoes(o *momentRun, status journal.RunStatus, isSure bool)
 		m.lie("undo fails on an order that is over", "%v", err)
 		return
 	}
-	for what, all := range map[string]map[string]*momentEffect{aCharge: m.charges, aParcel: m.parcels} {
+	for what, all := range map[string]map[string]*momentEffect{aCharge: m.charges, aParcel: m.parcels, aToll: m.tolls} {
 		for key, e := range all {
 			if e.item.Order == o.id && len(e.backs) != 1 {
 				m.lie("undo says that all is back, and "+what+" stands", "%v: %s", e.item, key)
