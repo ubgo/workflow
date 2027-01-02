@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 )
 
-// lateConnector opens connections of a driver, whose statement takes effect
-// and is then reported as cancelled, as a driver may do when a ctx ends while
-// the answer is on its way. The first statement that
-// contains Word runs, or with Never does not, and answers context.Canceled.
+// lateConnector opens connections of a driver, whose statement takes effect and
+// is then reported as cancelled, as a driver may do when a ctx ends while the
+// answer is on its way. The first statement that contains Word runs, or with
+// Never does not, and answers context.Canceled.
 type lateConnector struct {
 	Drv   driver.Driver
 	DSN   string

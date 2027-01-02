@@ -237,8 +237,8 @@ func (run *bankRun) payAnotherWay(ctx workflow.Ctx, x step, item string) (failed
 // payFromShelf calls a child that charges, and when the child failed gives back what of the
 // things that its error names stands, and nothing else: an attempt before a reset paid with that
 // card, or this one, and the child may have given back the other card itself. The error says only
-// that they may stand, so the flow asks the bank first. The slip
-// after it may be lost with nothing given back, so that a reset goes back to the child.
+// that they may stand, so the flow asks the bank first. The slip after it may be lost with
+// nothing given back, so that a reset goes back to the child.
 func (run *bankRun) payFromShelf(ctx workflow.Ctx, x step, item string) (failed, err error) {
 	b := run.b
 	failed = run.callAs(ctx, "shelf", run.kids.shelf, x, item, byDo)

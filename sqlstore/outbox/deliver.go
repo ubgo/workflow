@@ -369,12 +369,11 @@ func (r *Relay) tell(ctx context.Context, name string, fn func(context.Context, 
 // unsavedText stands for the error of a start when the database refuses its text.
 const unsavedText = "the start failed; the database refused the text of the error, which is in the log"
 
-// fail writes down that e's start failed: it is due again after the backoff, or dead
-// when it has failed WithMaxAttempts times, or when no later start can go better (forGood).
+// fail writes down that e's start failed: it is due again after the backoff, or dead when
+// it has failed WithMaxAttempts times, or when no later start can go better (forGood).
 // Nobody hears of it before it is saved, and nobody when another relay has the entry by
-// then. The failure counts whatever its text is: an
-// entry whose failure is not saved would come first again at each poll, and the entries
-// behind it would never start.
+// then. The failure counts whatever its text is: an entry whose failure is not saved would
+// come first again at each poll, and the entries behind it would never start.
 //
 // The entry keeps the token of this lease, which is over, until a claim or a Requeue: a
 // save whose answer was lost so changes the same row when it is sent again.

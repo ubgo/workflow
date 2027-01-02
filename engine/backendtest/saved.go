@@ -281,9 +281,9 @@ func savedOwed(t *testing.T, h Harness) {
 	f.wantErr("a refund's run started again after it did something without a key", err, journal.ErrUnsettled)
 }
 
-// savedStood: a pass is told which calls an attempt before it did, or may have,
-// under the key they still have, and which of them went out with no key. What is known of a call of this attempt is on its
-// record, and a request that the provider refused did nothing.
+// savedStood: a pass is told which calls an attempt before it did, or may have, under the key they
+// still have, and which of them went out with no key. What is known of a call of this attempt is on
+// its record, and a request that the provider refused did nothing.
 func savedStood(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	id := f.createRun("order")

@@ -82,12 +82,11 @@ func (s replaySettings) open(ctx context.Context, h History, codec string, what 
 	return plain, err
 }
 
-// Replay runs saved histories against the current code: each on the body that
-// a worker with defs would take for its version, over saved results only, so no action runs and nothing
-// is written. A plain job's body is not run, since its work is in it: for a
-// history that saved no call, Replay checks only that a body serves its version
-// and reads its input. It returns the histories a deploy of this code would
-// stop, or whose version the change should have bumped:
+// Replay runs saved histories against the current code: each on the body that a worker with defs
+// would take for its version, over saved results only, so no action runs and nothing is written. A
+// plain job's body is not run, since its work is in it: for a history that saved no call, Replay
+// checks only that a body serves its version and reads its input. It returns the histories a deploy
+// of this code would stop, or whose version the change should have bumped:
 //
 //   - no body serves the history's version, or defs has one version twice;
 //   - the code makes a call the history has not got while it still holds

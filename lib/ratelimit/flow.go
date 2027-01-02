@@ -98,12 +98,11 @@ func (waitAction) DryRun(context.Context, waitInput) (struct{}, error) { return 
 // may repeat wherever a Do id may. Both calls have their own retry policy, so
 // neither the flow's default nor its Until cuts a wait short.
 //
-// It returns a Permanent error wrapping workflow.ErrMisuse, before any call, for
-// a cost that is below 0, NaN or infinite, for a key that is not UTF-8 or has a zero
-// byte, for an id that ends in ".wait", and
-// for one longer than 123 bytes. A cost above Capacity never fits: the draw
-// fails with such an error, which is saved, and takes nothing. The body must
-// return what Hold returns.
+// It returns a Permanent error wrapping workflow.ErrMisuse, before any call, for a
+// cost that is below 0, NaN or infinite, for a key that is not UTF-8 or has a zero
+// byte, for an id that ends in ".wait", and for one longer than 123 bytes. A cost
+// above Capacity never fits: the draw fails with such an error, which is saved, and
+// takes nothing. The body must return what Hold returns.
 //
 // It pays for one request: see the package doc for a call that is retried.
 func Hold(ctx workflow.Ctx, id string, l *Limit, key string, cost float64) error {

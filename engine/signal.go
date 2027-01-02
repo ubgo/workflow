@@ -21,11 +21,10 @@ import (
 // the wait. A second delivery with the same id to the same run changes nothing
 // and is no error.
 //
-// It returns ErrNotFound when there is no such run, ErrRunEnded when it has
-// ended, ErrUnknownSignal when the body registered here for the run does not
-// accept the signal, journal.ErrNotWaiting for an answer to one wait
-// (journal.AnswerID) at which the run does not wait any more, and ErrMisuse for a name of the library's own or a ref by a
-// key that is not kept.
+// It returns ErrNotFound when there is no such run, ErrRunEnded when it has ended, ErrUnknownSignal
+// when the body registered here for the run does not accept the signal, journal.ErrNotWaiting for
+// an answer to one wait (journal.AnswerID) at which the run does not wait any more, and ErrMisuse
+// for a name of the library's own or a ref by a key that is not kept.
 func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
 	if err := hostkit.HostCall(ctx, "Deliver"); err != nil {
 		return err

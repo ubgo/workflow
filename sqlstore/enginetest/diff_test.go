@@ -522,10 +522,9 @@ func (d *diff) pruneAll() {
 		keys = before.Add(-time.Duration(d.rnd.IntN(4)) * time.Second)
 	}
 	d.note("prune %v %d keys %v", before, n, keys)
-	// Which n runs one call takes is each backend's own order (memory by
-	// id, sqlstore by end time), so the calls run until each
-	// takes fewer than n: then both pruned the same set, and the totals
-	// and every later read agree.
+	// Which n runs one call takes is each backend's own order (memory by id,
+	// sqlstore by end time), so the calls run until each takes fewer than n:
+	// then both pruned the same set, and the totals and every later read agree.
 	total := func(p func(context.Context, backend.PruneRequest) (int, error)) (int, error) {
 		sum := 0
 		for range 10000 {
@@ -670,10 +669,9 @@ func (d *diff) fireDue() []backend.ScheduleRow {
 	return a
 }
 
-// reclaims reports whether a claim now may take a run whose lease ended
-// (a running run, or one an operator held). The memory backend orders such
-// a run by its due time, the SQL claim index by the lease's end, so the test then claims every
-// candidate and compares the sets.
+// reclaims reports whether a claim now may take a run whose lease ended (a running run, or one
+// an operator held). The memory backend orders such a run by its due time, the SQL claim index
+// by the lease's end, so the test then claims every candidate and compares the sets.
 func (d *diff) reclaims() bool {
 	now := d.clk.Now()
 	for id, until := range d.byOperator {

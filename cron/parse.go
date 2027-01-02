@@ -75,8 +75,8 @@ var (
 
 const everyPrefix = "@every"
 
-// Parse parses a five-field cron expression, a macro, or "@every
-// <duration>", which counts from 1970 in UTC (see the package doc). Every error is a *ParseError naming the bad field.
+// Parse parses a five-field cron expression, a macro, or "@every <duration>", which counts from
+// 1970 in UTC (see the package doc). Every error is a *ParseError naming the bad field.
 func Parse(expr string) (Schedule, error) {
 	trimmed := strings.TrimSpace(expr)
 	if trimmed == "" {

@@ -51,12 +51,11 @@ type detachOption struct{}
 func (detachOption) childOpt(s *childSettings) { s.detach = true }
 func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 
-// Detach lets the children run on when the parent is cancelled, ends done or goes on
-// with ContinueAsNew.
-// Without it each child still live then gets a cancel request. The Timeout of a
-// Call leaves a detached child running too: the call fails, and the child goes on
-// beside whatever the parent does next. A reset of the call that made the child, or NextKey on a
-// call above it, asks a detached child to stop all the same.
+// Detach lets the children run on when the parent is cancelled, ends done or goes on with
+// ContinueAsNew. Without it each child still live then gets a cancel request. The Timeout of a
+// Call leaves a detached child running too: the call fails, and the child goes on beside
+// whatever the parent does next. A reset of the call that made the child, or NextKey on a call
+// above it, asks a detached child to stop all the same.
 //
 // The Done of a detached group is sent as for any other, to the generation that made it.
 //
@@ -406,13 +405,13 @@ type ChildResult[Out any] struct {
 // Size is the number of children.
 func (g Group[Out]) Size() int { return len(g.refs) }
 
-// Child is the ref of the i-th child, to send it a signal or hand it on
-// through a saved call. It names the child by Flow and Key, and its ID is empty: keep
-// the whole ref, which is JSON, and not its ID. So it is not == to ChildResult.Ref, which
-// has the ID: tell children apart by their index, and groups of one Select by the case that
-// ran. Send, update.Ask and the methods of an engine take the ref as it is. What takes a
-// run id alone, such as undo.Plan, gets it from the Ref of Engine.Info. Never rebuild the
-// key from its format.
+// Child is the ref of the i-th child, to send it a signal or hand it on through a saved
+// call. It names the child by Flow and Key, and its ID is empty: keep the whole ref, which
+// is JSON, and not its ID. So it is not == to ChildResult.Ref, which has the ID: tell
+// children apart by their index, and groups of one Select by the case that ran. Send,
+// update.Ask and the methods of an engine take the ref as it is. What takes a run id alone,
+// such as undo.Plan, gets it from the Ref of Engine.Info. Never rebuild the key from its
+// format.
 func (g Group[Out]) Child(i int) RunRef { return g.refs[i] }
 
 // Done is the signal sent once, when every child is done, failed or cancelled. A
@@ -496,10 +495,9 @@ func childResult[Out any](p *pass, e journal.ChildEnd) (ChildResult[Out], error)
 // Spawn starts children of its own, also for equal inputs.
 //
 // Children still at work when the parent ends, or goes on with ContinueAsNew, are
-// cancelled, unless Detach is given:
-// a flow that starts a job and does not wait for it needs Detach. A child that
-// failed is cancelled then too: see [Group.Done]. One that is cancelled gives nothing back.
-// What a child gets from its parent is said at [Call].
+// cancelled, unless Detach is given: a flow that starts a job and does not wait for it
+// needs Detach. A child that failed is cancelled then too: see [Group.Done]. One that is
+// cancelled gives nothing back. What a child gets from its parent is said at [Call].
 //
 // A flow has no call that cancels one child. To leave one behind, let its own actions ask
 // whether they are still wanted, or cancel it in a [Do] with Engine.Cancel of its

@@ -66,11 +66,10 @@ func (b *Backend) sortedIDs() []workflow.RunID {
 	return ids
 }
 
-// CancelMatching implements backend.Querier: it cancels up to Limit matching
-// runs, all when Limit is 0 and none below 0, each as Cancel does. Only a run it cancels counts
-// toward the limit, so an answer of 0 means that nothing is left to cancel.
-// Each run is judged as it is when its turn comes: a cancel before it may have
-// ended it.
+// CancelMatching implements backend.Querier: it cancels up to Limit matching runs, all when
+// Limit is 0 and none below 0, each as Cancel does. Only a run it cancels counts toward the
+// limit, so an answer of 0 means that nothing is left to cancel. Each run is judged as it is
+// when its turn comes: a cancel before it may have ended it.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

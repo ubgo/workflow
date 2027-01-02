@@ -53,12 +53,11 @@ func count(r *rig, eng *engine.Engine, pin int) backend.VersionCount {
 	return backend.VersionCount{}
 }
 
-// The version tools on one story: v1 runs wait when the only live worker
-// left has v2.
-// strandedV1 starts three v1 runs and one v2 run on a node that serves both,
-// stops it, and starts a new engine that serves v2 only: the v1 runs are
-// stranded there. It returns that engine, the v1 runs and the stop of the
-// new worker.
+// The version tools on one story: v1 runs wait when the only live worker left
+// has v2. strandedV1 starts three v1 runs and one v2 run on a node that serves
+// both, stops it, and starts a new engine that serves v2 only: the v1 runs are
+// stranded there. It returns that engine, the v1 runs and the stop of the new
+// worker.
 func strandedV1(t *testing.T, r *rig) (*engine.Engine, []workflow.RunRef, func()) {
 	t.Helper()
 	v1, v2 := verFlow(1), verFlow(2)
@@ -376,8 +375,7 @@ func TestVersionSettingIsGuarded(t *testing.T) {
 }
 
 // A worker that polls less often than LiveWithin still counts between two of its
-// polls, so the flow does not move on to a
-// version that this worker cannot run.
+// polls, so the flow does not move on to a version that this worker cannot run.
 func TestALongPollKeepsAWorkerAlive(t *testing.T) {
 	r := newFakeRig(t)
 	v := func(n int) workflow.Definition {

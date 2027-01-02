@@ -116,14 +116,13 @@ func WithMaxAttempts(n int) RelayOption {
 	}
 }
 
-// DeadFunc hears of an entry that has just become dead, and why its last start failed.
-// It hears once of each: a relay whose lease ended before it was through says nothing, and
-// the relay that has the entry then does.
-// The relay waits for it: hand slow work to another goroutine, and never call Relay.Stop in
-// it, which waits for the relay. Stop does not cancel ctx. A relay that dies just
-// before the call tells nobody, nor does one that got no answer in time when it saved that
-// the entry is dead; ListDead has the entry. A panic in it is logged, and so is
-// a runtime.Goexit.
+// DeadFunc hears of an entry that has just become dead, and why its last start failed. It
+// hears once of each: a relay whose lease ended before it was through says nothing, and the
+// relay that has the entry then does. The relay waits for it: hand slow work to another
+// goroutine, and never call Relay.Stop in it, which waits for the relay. Stop does not
+// cancel ctx. A relay that dies just before the call tells nobody, nor does one that got no
+// answer in time when it saved that the entry is dead; ListDead has the entry. A panic in
+// it is logged, and so is a runtime.Goexit.
 type DeadFunc func(ctx context.Context, e DeadEntry, cause error)
 
 // DropFunc hears of an entry that is done and started no run: cause is

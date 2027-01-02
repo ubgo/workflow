@@ -18,9 +18,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// Two workers whose wall clocks differ
-// by two minutes share one database. Leases and schedule ticks are judged
-// on the database's clock, so neither worker's clock decides them.
+// Two workers whose wall clocks differ by two minutes share one database.
+// Leases and schedule ticks are judged on the database's clock, so neither
+// worker's clock decides them.
 
 // skewed is the wall clock of a machine set off by d. Its timers are real.
 type skewed struct{ d time.Duration }

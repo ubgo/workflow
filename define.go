@@ -83,12 +83,12 @@ func UpgradeFrom(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.upgrade = n })
 }
 
-// ContinueFrom lets the next ContinueAsNew generation of a run pinned to
-// version n or later, below this body's, start on this body. Without it a
-// generation keeps its run's pin. The body converts older state when Info(ctx).Version is
-// its own version and the state itself says that it is old, such as by a field that the
-// new form leaves empty. A field of the old state that the new type no longer has is dropped
-// without an error, so keep it in the type for as long as such a state may come.
+// ContinueFrom lets the next ContinueAsNew generation of a run pinned to version n or later,
+// below this body's, start on this body. Without it a generation keeps its run's pin. The
+// body converts older state when Info(ctx).Version is its own version and the state itself
+// says that it is old, such as by a field that the new form leaves empty. A field of the old
+// state that the new type no longer has is dropped without an error, so keep it in the type
+// for as long as such a state may come.
 //
 // A field whose type changes needs a new name, beside the old one. A state that this body
 // cannot read, such as a text where the new type has a list, stops the run as changed when
@@ -481,12 +481,12 @@ func ReleaseWhileWaiting() LimitOption {
 // counts for a Start only once a worker took it, and not while it is still queued before that.
 func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.skip = true }) }
 
-// LimitBy returns a copy of the flow with a concurrency limit: at most max
-// runs hold the slot named by key(in). Limits may be chained; two with one key are
-// one limit, with the smaller maximum. A key is shared
-// by every flow that computes the same string; a fixed one is a function that
-// returns a constant. A flow that Calls itself under its own limit needs
-// ReleaseWhileWaiting, or the child waits for its parent's slot for ever.
+// LimitBy returns a copy of the flow with a concurrency limit: at most max runs
+// hold the slot named by key(in). Limits may be chained; two with one key are one
+// limit, with the smaller maximum. A key is shared by every flow that computes the
+// same string; a fixed one is a function that returns a constant. A flow that
+// Calls itself under its own limit needs ReleaseWhileWaiting, or the child waits
+// for its parent's slot for ever.
 //
 // A store keeps the key as readable text, under an encrypting codec too, and may keep
 // it after its runs are deleted: use an id, never an email address.
@@ -541,8 +541,8 @@ func SkipWhenFull() LimitOption { return limitFunc(func(s *limitSettings) { s.sk
 //
 // It counts runs, not calls. To limit the calls to one service, put the Do in a
 // small flow of its own, give that flow the limit, with ReleaseWhileWaiting when its
-// Retry is long, and Call it. The action must
-// then obey its context: one that goes on after its Timeout is counted no more.
+// Retry is long, and Call it. The action must then obey its context: one that goes
+// on after its Timeout is counted no more.
 //
 // For many such calls side by side, [Spawn] that small flow: a branch of [Go] cannot
 // Call. The calls that give the work back go to the same service, so give their flow the

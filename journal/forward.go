@@ -150,9 +150,9 @@ func textsOf[T fmt.Stringer](list []T) []string {
 	return out
 }
 
-// ForwardError refuses a reset, or stops a run, that would go back over a
-// compensation, or build on what an undo may have given back (UndoMark). It matches ErrMisuse from a plan or a reset, and ErrUnsettled
-// from the write that starts a child, whose run stops as changed.
+// ForwardError refuses a reset, or stops a run, that would go back over a compensation, or build on
+// what an undo may have given back (UndoMark). It matches ErrMisuse from a plan or a reset, and
+// ErrUnsettled from the write that starts a child, whose run stops as changed.
 type ForwardError struct {
 	Run RunID     // the run that was asked about
 	Why []Blocker // each compensation in the way

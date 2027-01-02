@@ -81,13 +81,12 @@ func (r Record) requestName() string {
 	return r.Request
 }
 
-// compensations are the calls that undo an effect and are done, or may be,
-// among the records that count holds for, the newest first. A done one is not taken
-// back by asking again, whatever became of that. The child that it is may have done so since,
-// when it went on alone, and then nobody knows here. It settles an
-// older one that nobody knows about when it is the same request of the same action under the
-// same key (requestName, SpeaksForKey): else both may have given the effect back, and both
-// are listed.
+// compensations are the calls that undo an effect and are done, or may be, among the records
+// that count holds for, the newest first. A done one is not taken back by asking again,
+// whatever became of that. The child that it is may have done so since, when it went on
+// alone, and then nobody knows here. It settles an older one that nobody knows about when it
+// is the same request of the same action under the same key (requestName, SpeaksForKey): else
+// both may have given the effect back, and both are listed.
 func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 	var out []compensation
 	no := declinedKeys{}
@@ -218,18 +217,18 @@ type tryOf struct {
 // workTries are the tries of one piece of work, over the attempts of a generation.
 type workTries []tryOf
 
-// sameWork is what stretch s holds as record e (the zero Record: its body), with the
-// tries of later attempts that stand for the same work: what is said of one of those is
-// said of e too. This is the one test of how far a compensation reaches back over a
-// reset. A later try is one when both had the same key, so they are one effect; or when
-// no key matches them, the older one got no new key since, and the later one ended on a definite
-// no, since the flow was then told of the older one; or when the later one ended before it sent anything and would have
-// asked for the very same (Meant), at whichever place, or was at the same place where nobody
-// can say what it would have asked for; or when the later one asked at that place
-// for something else and was refused, since the flow was told of the older one then too
-// (isToldBy). A later try with another action stands for the work too, and is never sure. If the flow could mean another try as
-// well, or other work, it is not sure. Nor is anything about work that is done after an
-// earlier try was left in doubt and nothing ties the two: that try may have done it too.
+// sameWork is what stretch s holds as record e (the zero Record: its body), with the tries of later
+// attempts that stand for the same work: what is said of one of those is said of e too. This is the
+// one test of how far a compensation reaches back over a reset. A later try is one when both had
+// the same key, so they are one effect; or when no key matches them, the older one got no new key
+// since, and the later one ended on a definite no, since the flow was then told of the older one;
+// or when the later one ended before it sent anything and would have asked for the very same
+// (Meant), at whichever place, or was at the same place where nobody can say what it would have
+// asked for; or when the later one asked at that place for something else and was refused, since
+// the flow was told of the older one then too (isToldBy). A later try with another action stands
+// for the work too, and is never sure. If the flow could mean another try as well, or other work,
+// it is not sure. Nor is anything about work that is done after an earlier try was left in doubt
+// and nothing ties the two: that try may have done it too.
 func (v View) sameWork(e Record, s Stretch) (out workTries) {
 	out = workTries{{call: e, in: s, sure: true, same: true}}
 	// It may have been done twice, and the flow was told of one. Not so when it failed with

@@ -16,11 +16,11 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// Claims, renewals that come too late, settles, give-backs, cancels, operators
-// and lost claim replies race on few runs from four stores. Every run ends, one
-// end alone is taken, and no lease writes once a later one was handed out before
-// the write began. The stores share a clock that the workers move on as they work,
-// so a lease of 150 ms is over at times before its worker is done. A write that is refused is refused for its lease.
+// Claims, renewals that come too late, settles, give-backs, cancels, operators and lost claim
+// replies race on few runs from four stores. Every run ends, one end alone is taken, and no lease
+// writes once a later one was handed out before the write began. The stores share a clock that the
+// workers move on as they work, so a lease of 150 ms is over at times before its worker is done. A
+// write that is refused is refused for its lease.
 func TestLeasesRaceAndEachRunEndsOnce(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)

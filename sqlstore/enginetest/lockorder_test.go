@@ -334,9 +334,9 @@ func TestAStartGetsThroughBesideChanges(t *testing.T) {
 	}
 }
 
-// TestEndIsReadAfterTheLock (Postgres): a cancel that waits for
-// the run's row stores an end after the wait, so a prune with a cut-off before
-// the end committed never takes the run.
+// TestEndIsReadAfterTheLock (Postgres): a cancel that waits for the run's row
+// stores an end after the wait, so a prune with a cut-off before the end
+// committed never takes the run.
 func TestEndIsReadAfterTheLock(t *testing.T) {
 	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	id := r.create("plan")

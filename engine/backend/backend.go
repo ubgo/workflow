@@ -40,27 +40,25 @@ type Backend interface {
 	// After an error the first of them may exist then, and the same call again finds
 	// them by their keys and makes the rest.
 	//
-	// When the flow and key of a run already name one, no second run is made.
-	// For a key of the app (NewRun.LibraryKey is false) Create returns the run
-	// that is there (Created.Existing) when its start input is the same, and
-	// journal.ErrKeyConflict when it is not. A run holds its key until it is
-	// done or cancelled; a done one also while an operator holds a lease on it;
-	// and with KeepKey until a prune forgets it. A key the library made (LibraryKey: a child, a
-	// derived start, a tick of a schedule) says itself what the run is, so its
-	// input is not compared, and it stays after the run ended: a Create repeated
-	// after a crash returns the run it made before and never makes it twice.
-	// When the run of a kept key was pruned, Create makes nothing and returns it
-	// as Created.Pruned with the final status it had. For a key of the app it
-	// still compares the input, by the fingerprint saved with the key.
+	// When the flow and key of a run already name one, no second run is made. For a key of the
+	// app (NewRun.LibraryKey is false) Create returns the run that is there (Created.Existing)
+	// when its start input is the same, and journal.ErrKeyConflict when it is not. A run holds
+	// its key until it is done or cancelled; a done one also while an operator holds a lease on
+	// it; and with KeepKey until a prune forgets it. A key the library made (LibraryKey: a
+	// child, a derived start, a tick of a schedule) says itself what the run is, so its input
+	// is not compared, and it stays after the run ended: a Create repeated after a crash
+	// returns the run it made before and never makes it twice. When the run of a kept key was
+	// pruned, Create makes nothing and returns it as Created.Pruned with the final status it
+	// had. For a key of the app it still compares the input, by the fingerprint saved with the
+	// key.
 	//
 	// A NewRun with a Parent whose key names a child that exists starts that
 	// child again, for a parent that was reset: in the same write the child
 	// begins its next attempt from its start, at the place the NewRun gives it.
-	// It gives back the limit slots its old attempt held.
-	// With KeepDone a child that is done is not started again; its result is
-	// delivered to the parent's new call. A child that is still running is
-	// returned as running and is left alone (Created.Status); the parent's call
-	// then waits.
+	// It gives back the limit slots its old attempt held. With KeepDone a child
+	// that is done is not started again; its result is delivered to the
+	// parent's new call. A child that is still running is returned as running
+	// and is left alone (Created.Status); the parent's call then waits.
 	//
 	// A NewRun with Version 0 gets the flow's current version, read in the same
 	// write. Nothing ever replaces the start input of a run.
@@ -150,9 +148,9 @@ type Backend interface {
 	// that is the status it really got, which may differ from the one asked for.
 	Settle(ctx context.Context, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 
-	// Get reads the row of a run, by its id, or by flow and key: the run that
-	// holds the key now, or the run of a kept key. When the key is free, it is the
-	// newest run that had it. It returns ErrNotFound when there is none. When the run of a kept key was pruned, the row has only the
+	// Get reads the row of a run, by its id, or by flow and key: the run that holds the key now, or
+	// the run of a kept key. When the key is free, it is the newest run that had it. It returns
+	// ErrNotFound when there is none. When the run of a kept key was pruned, the row has only the
 	// id, flow, key, InputFP and the final status.
 	Get(ctx context.Context, ref workflow.RunRef) (RunRow, error)
 

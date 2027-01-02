@@ -343,10 +343,10 @@ func TestPruneMakesNoFalseAlarm(t *testing.T) {
 }
 
 // An order is never charged twice without a person who said so. Attempt 1: pay
-// charges the card, the courier fails for good. The operator
-// resets from pay#0. Attempt 2: pay does not charge (its start is refused, or,
-// the control, it fails before its charge) and the order voids what pay
-// returned: nothing. Reset from pay#0 again, the obstacle gone.
+// charges the card, the courier fails for good. The operator resets from pay#0.
+// Attempt 2: pay does not charge (its start is refused, or, the control, it
+// fails before its charge) and the order voids what pay returned: nothing.
+// Reset from pay#0 again, the obstacle gone.
 func TestNoSecondChargeAfterARefusal(t *testing.T) {
 	for _, refuse := range []bool{false, true} {
 		var phase atomic.Int32

@@ -25,17 +25,16 @@ const InteractEnv = "WORKFLOWTEST_INTERACT"
 // InteractSeedEnv repeats the round of one seed, which a failure prints.
 const InteractSeedEnv = "WORKFLOWTEST_INTERACT_SEED"
 
-// InteractSuite lets the rules meet each other. Each round is one run of a
-// random flow, with charges, branches, children that have sagas and children of
-// their own, waits, stops, compensations made in every kind of call, and
-// generations, through a random
-// story: failures of every kind, crashes, good and bad deploys and their
-// rollbacks, signals and their redeliveries, a key service that comes and goes,
-// keys that rotate, resets from random points with random options, several in a
-// row, children reset alone. Where a refund nobody knows about is in the way an
-// operator sends it once more; where a run can go no further he settles or
-// accepts what the refusal lists, and starts a new one. After every step it checks
-// what must hold whatever happened:
+// InteractSuite lets the rules meet each other. Each round is one run of a random
+// flow, with charges, branches, children that have sagas and children of their
+// own, waits, stops, compensations made in every kind of call, and generations,
+// through a random story: failures of every kind, crashes, good and bad deploys
+// and their rollbacks, signals and their redeliveries, a key service that comes
+// and goes, keys that rotate, resets from random points with random options,
+// several in a row, children reset alone. Where a refund nobody knows about is in
+// the way an operator sends it once more; where a run can go no further he settles
+// or accepts what the refusal lists, and starts a new one. After every step it
+// checks what must hold whatever happened:
 //
 //   - one key always names one request;
 //   - no request has two live effects, unless an operator gave a new key to one

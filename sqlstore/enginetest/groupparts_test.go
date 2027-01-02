@@ -21,11 +21,11 @@ import (
 // children with an even index in part 0, the others in part 1.
 const partsKids = 130
 
-// TestTakeBackFromAFullPart: two failed children are resumed
-// after their part of the group filled, so their ends are taken back from a
-// full part. The part and the group row count them out, the group does not
-// close when the other part fills, and it closes once, with the ends of
-// their second try, when they end again.
+// TestTakeBackFromAFullPart: two failed children are resumed after their part
+// of the group filled, so their ends are taken back from a full part. The part
+// and the group row count them out, the group does not close when the other
+// part fills, and it closes once, with the ends of their second try, when they
+// end again.
 func TestTakeBackFromAFullPart(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -130,14 +130,14 @@ func TestTakeBackFromAFullPart(t *testing.T) {
 	})
 }
 
-// TestGroupsCloseOnceUnderRaces: several groups' children all
-// end at once on two workers, while the failed children of each group are
-// resumed as soon as they fail. In every second group one child works on until the
-// resumes were answered, so those come before the close; in the others they race it.
-// Whichever comes first, every parent gets one Done with an end for every child, and
-// a child's end in it is the resumed one exactly when the resume was accepted. Each
-// group is closed by one write, and its parent keeps one Done: a second close that
-// changes nothing is an error too.
+// TestGroupsCloseOnceUnderRaces: several groups' children all end at once on two
+// workers, while the failed children of each group are resumed as soon as they fail.
+// In every second group one child works on until the resumes were answered, so those
+// come before the close; in the others they race it. Whichever comes first, every
+// parent gets one Done with an end for every child, and a child's end in it is the
+// resumed one exactly when the resume was accepted. Each group is closed by one
+// write, and its parent keeps one Done: a second close that changes nothing is an
+// error too.
 func TestGroupsCloseOnceUnderRaces(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const bad = 4
@@ -431,13 +431,13 @@ func resetIn(p int) resetOrder {
 	return []resetOrder{resetFirst, resetLast, resetBeside}[p/2%3]
 }
 
-// TestPartsFillAtTheSameMoment: in each of many groups of two
-// parts, every child has ended but the last of each part, and those two end
-// at the same moment. In half of the groups a failed child of part 0 is reset too:
-// before those ends, after the group closed, or at the same moment, racing the end
-// that fills its part. Every group closes exactly once, with every child's end; a
-// reset that was accepted shows the end of the child's second try, and each part's
-// count is right.
+// TestPartsFillAtTheSameMoment: in each of many groups of two parts, every child
+// has ended but the last of each part, and those two end at the same moment. In
+// half of the groups a failed child of part 0 is reset too: before those ends,
+// after the group closed, or at the same moment, racing the end that fills its
+// part. Every group closes exactly once, with every child's end; a reset that was
+// accepted shows the end of the child's second try, and each part's count is
+// right.
 func TestPartsFillAtTheSameMoment(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const size = 128 // two parts of 64
@@ -614,11 +614,11 @@ func TestPartsFillAtTheSameMoment(t *testing.T) {
 	})
 }
 
-// TestTakeBackWaitsAtThePartFirst (Postgres):
-// a reset of a child whose part another end holds waits at the part and holds
-// nothing of the group row meanwhile. The end that holds the part goes on to
-// the group row when it fills the part, so a reset that took the group row
-// first would wait for that end while the end waits for it.
+// TestTakeBackWaitsAtThePartFirst (Postgres): a reset of a child whose part
+// another end holds waits at the part and holds nothing of the group row
+// meanwhile. The end that holds the part goes on to the group row when it fills
+// the part, so a reset that took the group row first would wait for that end
+// while the end waits for it.
 func TestTakeBackWaitsAtThePartFirst(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

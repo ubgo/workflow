@@ -20,9 +20,8 @@ var parent = workflow.Define("parent", func(ctx workflow.Ctx, in order) (receipt
 	return workflow.Call(ctx, "sub", orderV1, in)
 })
 
-// An answer about one run names another run (a child, a parent, a child
-// a reset runs again) only when the caller may see
-// that other run.
+// An answer about one run names another run (a child, a parent, a child a reset
+// runs again) only when the caller may see that other run.
 func TestOtherRunsHidden(t *testing.T) {
 	wd := newWorld(t)
 	eng := wd.serve(parent, orderV1)

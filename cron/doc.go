@@ -20,8 +20,8 @@
 // the week. Each is a list of items with commas between them. An item is "*", a
 // value "5" or a range "1-10", and may end in a step: "*/15", "1-10/2", or
 // "5/20", which means from 5 to the highest value. A number has digits only, no
-// sign. Months may be JAN to DEC and
-// weekdays SUN to SAT, in any case. Sunday is 0 or 7.
+// sign. Months may be JAN to DEC and weekdays SUN to SAT, in any case. Sunday
+// is 0 or 7.
 //
 // These words stand for a whole expression: @yearly and @annually
 // ("0 0 1 1 *"), @monthly ("0 0 1 * *"), @weekly ("0 0 * * 0"), @daily and

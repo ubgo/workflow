@@ -274,25 +274,23 @@ type CallInfo struct {
 	Labels map[string]string // the run's
 }
 
-// Hooks watch every try of a call (Do, Run) that really runs: a span, a log,
-// a metric. They are watch-only: a hook never
-// refuses, holds, delays or fails a try, and never changes its deadline or
-// cancellation; a rate limit or a permission check is flow code before the
-// call (lib/ratelimit, lib/guard). A job's body has none: run-level spans and
-// reports use the Observer's run status events. They never run when a pass
-// returns a saved result, and they never run the call: the core runs each try
-// once itself.
+// Hooks watch every try of a call (Do, Run) that really runs: a span, a log, a
+// metric. They are watch-only: a hook never refuses, holds, delays or fails a
+// try, and never changes its deadline or cancellation; a rate limit or a
+// permission check is flow code before the call (lib/ratelimit, lib/guard). A
+// job's body has none: run-level spans and reports use the Observer's run
+// status events. They never run when a pass returns a saved result, and they
+// never run the call: the core runs each try once itself.
 //
-// Before runs first, before the try is marked running. The ctx it returns
-// gives values only: the try's ctx takes Value from it (the core's own keys
-// and the context package's cancel lookup stay the core's), while Deadline,
-// Done, Err and the cause stay the core's; nil keeps the ctx. After runs
-// exactly once for every try whose Before ran, unless the process dies in it, the last
-// hook first, when the try ends and before the core saves its end or parks: it watches
-// how the try ended. Either may be nil. A hook's panic is recovered and changes nothing
-// (a Before that panicked leaves the ctx as it got it); the host reports it (RunInline
-// raises the first one once the run is settled). Calls in branches are tried side by side, so
-// both may be called by several goroutines at once.
+// Before runs first, before the try is marked running. The ctx it returns gives values only:
+// the try's ctx takes Value from it (the core's own keys and the context package's cancel
+// lookup stay the core's), while Deadline, Done, Err and the cause stay the core's; nil keeps
+// the ctx. After runs exactly once for every try whose Before ran, unless the process dies in
+// it, the last hook first, when the try ends and before the core saves its end or parks: it
+// watches how the try ended. Either may be nil. A hook's panic is recovered and changes
+// nothing (a Before that panicked leaves the ctx as it got it); the host reports it
+// (RunInline raises the first one once the run is settled). Calls in branches are tried side
+// by side, so both may be called by several goroutines at once.
 type Hooks struct {
 	// Before runs before each try. Its ctx gives the try values, nothing else.
 	Before func(ctx context.Context, c CallInfo) context.Context

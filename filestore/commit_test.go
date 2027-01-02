@@ -15,9 +15,9 @@ import (
 )
 
 // TestSeveralRunsAreOneWrite: a reset that cancels a child and a parent's cancel
-// change two runs each. The process dies at every rename in
-// turn; a fresh store then finds both runs as before the write or both as
-// after it, and an error means before.
+// change two runs each. The process dies at every rename in turn; a fresh store
+// then finds both runs as before the write or both as after it, and an error
+// means before.
 func TestSeveralRunsAreOneWrite(t *testing.T) {
 	ctx, died := context.Background(), errors.New("the process died")
 	ok := workflow.NewSignal[int]("ok")

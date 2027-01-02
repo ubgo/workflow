@@ -12,11 +12,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestARefundIsJudgedAlikeWhateverTheHostsClock: an order pays, sends two parcels,
-// and gives the payment back. The first
-// parcel waits for its van and fails, while the order waits to be closed. Run again alone it is
-// refused, also when the clock of the
-// host that runs the order is ahead of the database's.
+// TestARefundIsJudgedAlikeWhateverTheHostsClock: an order pays, sends two parcels, and gives
+// the payment back. The first parcel waits for its van and fails, while the order waits to be
+// closed. Run again alone it is refused, also when the clock of the host that runs the order is
+// ahead of the database's.
 func TestARefundIsJudgedAlikeWhateverTheHostsClock(t *testing.T) {
 	check := func(t *testing.T, st journal.InlineStore, off time.Duration) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -96,10 +95,9 @@ func childErr(ctx context.Context, st journal.InlineStore, id journal.RunID) str
 	return fmt.Sprintf("%s %+v", v.Status, v.Err)
 }
 
-// TestResetCarriesItsCommitTime: a reset's stored times (the run's due
-// time) come from the store's clock in the reset's own transaction, not
-// from the engine's reading in ResetRequest.Now, which is
-// earlier.
+// TestResetCarriesItsCommitTime: a reset's stored times (the run's due time)
+// come from the store's clock in the reset's own transaction, not from the
+// engine's reading in ResetRequest.Now, which is earlier.
 func TestResetCarriesItsCommitTime(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)

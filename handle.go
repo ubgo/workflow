@@ -108,8 +108,7 @@ func setStart(set func(*StartRequest)) StartOption {
 //	}
 //
 // A failed run keeps its key, and so does every generation of a run that goes on with
-// ContinueAsNew. 1 to 255 bytes of letters, digits, "/" and
-// ". _ - : @ + =".
+// ContinueAsNew. 1 to 255 bytes of letters, digits, "/" and ". _ - : @ + =".
 //
 // Put only what the caller sent into the input. A price or a time that your handler
 // adds makes the same request another input, and so an ErrKeyConflict: read it in a
@@ -121,14 +120,13 @@ func Key(k string) StartOption {
 	})
 }
 
-// KeepKey keeps the key after the run ends, for the store's kept-keys window
-// (90 days by default): a webhook redelivered next week does not start a
-// second run: the second Start returns ErrExists with the handle of the first run,
-// also when that one ended long ago, and ErrKeyConflict when the input differs. So
-// a job that shall run again next month needs another key, with the month in it, and so does
-// a new run for an order whose first one was cancelled: that one keeps the key too.
-// A send by key needs KeepKey. The start that made the run decides: one that finds it
-// there, with this option or without, changes nothing.
+// KeepKey keeps the key after the run ends, for the store's kept-keys window (90 days by
+// default): a webhook redelivered next week does not start a second run: the second Start
+// returns ErrExists with the handle of the first run, also when that one ended long ago, and
+// ErrKeyConflict when the input differs. So a job that shall run again next month needs
+// another key, with the month in it, and so does a new run for an order whose first one was
+// cancelled: that one keeps the key too. A send by key needs KeepKey. The start that made
+// the run decides: one that finds it there, with this option or without, changes nothing.
 func KeepKey() StartOption { return setStart(func(r *StartRequest) { r.KeepKey = true }) }
 
 // At delays the start until t, which may be as late as the end of the year 9999 (UTC):
@@ -153,10 +151,10 @@ func At(t time.Time) StartOption {
 // sees is plain JSON, also with a codec. The lowest is math.MinInt+1: Start returns
 // ErrMisuse for math.MinInt, on every backend alike.
 //
-// It is fixed when the run is started: ContinueAsNew, a move to another version and a
-// reset keep it. To move work up that waits already, start a second
-// run for it with a higher one, and let the first of the two that begins take the work, such
-// as by a row in a table of your own. The other finds the row and ends.
+// It is fixed when the run is started: ContinueAsNew, a move to another version and a reset
+// keep it. To move work up that waits already, start a second run for it with a higher one,
+// and let the first of the two that begins take the work, such as by a row in a table of
+// your own. The other finds the row and ends.
 func Priority(p int) StartOption {
 	return startFunc(func(r *StartRequest) error {
 		r.Priority = p
@@ -389,13 +387,12 @@ func (h Handle[Out]) Info(ctx context.Context) (RunInfo, error) {
 	return h.h.Info(ctx, ref)
 }
 
-// Cancel ends the run. A running run stops at its next chance and keeps its
-// key until its pass has ended. Nothing it did is given back, and the body gets no
-// chance to do it: for that, send a signal that the flow waits for, or cancel and use
-// package undo. A Handle made from a key that has read nothing
-// yet cancels by that key, which the host refuses with ErrMisuse unless the
-// key is kept: a later run may hold it by now. Read Info first, and it names
-// one run.
+// Cancel ends the run. A running run stops at its next chance and keeps its key until
+// its pass has ended. Nothing it did is given back, and the body gets no chance to do
+// it: for that, send a signal that the flow waits for, or cancel and use package
+// undo. A Handle made from a key that has read nothing yet cancels by that key, which
+// the host refuses with ErrMisuse unless the key is kept: a later run may hold it by
+// now. Read Info first, and it names one run.
 func (h Handle[Out]) Cancel(ctx context.Context) error {
 	ref, err := h.named(ctx, "Cancel")
 	if err != nil {
@@ -411,10 +408,10 @@ func (h Handle[Out]) Cancel(ctx context.Context) error {
 	return h.h.Cancel(ctx, ref)
 }
 
-// Result waits until the run is done, cancelled, failed or changed, and
-// returns its output or a *RunError. A failed or changed run has not ended, but
-// Result does not block for days on an operator; Final does. Any other error says nothing of
-// what the run did, and IsPermanent is false for it, whoever marked it.
+// Result waits until the run is done, cancelled, failed or changed, and returns its output
+// or a *RunError. A failed or changed run has not ended, but Result does not block for days
+// on an operator; Final does. Any other error says nothing of what the run did, and
+// IsPermanent is false for it, whoever marked it.
 //
 // It reads an output leniently, so that a web server one release behind or ahead keeps
 // working: a field the saved output lacks is its zero, also one with the tag
@@ -437,12 +434,12 @@ func (h Handle[Out]) Result(ctx context.Context) (Out, error) {
 // operator.
 const finalPoll = time.Second
 
-// Final waits until the run has ended, done or cancelled, through any resume
-// or reset. It sets no limit of its own, so a run that nobody repairs keeps it until
-// ctx ends. A *RunError says that the run was cancelled. Any other error is returned at
-// once and does not mean that the run ended: after a lost connection to the database,
-// for example, call Final again. It reads the output as Result does, and IsPermanent is false
-// for an error that is no *RunError.
+// Final waits until the run has ended, done or cancelled, through any resume or reset. It
+// sets no limit of its own, so a run that nobody repairs keeps it until ctx ends. A *RunError
+// says that the run was cancelled. Any other error is returned at once and does not mean that
+// the run ended: after a lost connection to the database, for example, call Final again. It
+// reads the output as Result does, and IsPermanent is false for an error that is no
+// *RunError.
 func (h Handle[Out]) Final(ctx context.Context) (Out, error) {
 	for {
 		out, err := h.Result(ctx)
@@ -602,10 +599,10 @@ type RunError struct {
 	// code was at fault, and is fixed. A waiting run (RunInline only) has
 	// not ended either, but needs no operator: run it again.
 	Resumable bool
-	// Err is the flow's error with its codes. A cancelled run's matches
-	// ErrCancelled, and ErrTimeout too when its whole-run Timeout ended it. It is as it was
-	// when the run stopped: "may still stand: charge#0" stays in it after undo.Run gave that back,
-	// so ask undo.Plan before you pay or give back.
+	// Err is the flow's error with its codes. A cancelled run's matches ErrCancelled, and
+	// ErrTimeout too when its whole-run Timeout ended it. It is as it was when the run stopped:
+	// "may still stand: charge#0" stays in it after undo.Run gave that back, so ask undo.Plan
+	// before you pay or give back.
 	Err error
 	// Call is the key of the failed call that ended the run ("charge#0"), ""
 	// when the flow's own error or a panic did. It is read from the saved error,

@@ -242,10 +242,9 @@ func (b *Backend) ListSchedules(ctx context.Context) ([]backend.ScheduleRow, err
 	return p.rows, p.damaged()
 }
 
-// FireDue implements backend.Scheduler: up to n schedules that are due by the
-// database's clock, those that are due longest first, none for an n of 0 or below. It changes none: Advance does. A
-// row it cannot read stays as it is and is logged, and the next ones are read in
-// its place.
+// FireDue implements backend.Scheduler: up to n schedules that are due by the database's clock,
+// those that are due longest first, none for an n of 0 or below. It changes none: Advance does. A
+// row it cannot read stays as it is and is logged, and the next ones are read in its place.
 func (b *Backend) FireDue(ctx context.Context, n int) ([]backend.ScheduleRow, error) {
 	if n = backend.UpTo(n); n == 0 {
 		return nil, nil

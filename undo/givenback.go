@@ -49,8 +49,7 @@ func (w *runPlanner) noteUnsureRefunds() {
 }
 
 // nameOf is the name of a call that gave something back, as Skip takes it. It is of a run
-// that is planned already: the run of the effect, or one above it. It
-// is "" for no call.
+// that is planned already: the run of the effect, or one above it. It is "" for no call.
 func (p *planner) nameOf(c journal.CallPlace) string {
 	r, ok := p.runNames[c.Run]
 	if !ok {

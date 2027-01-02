@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-// till is a random life of an order that pays through a child, with a
-// provider that knows a charge by its key alone. The child charges in a saved
-// call or in its body, in one generation or two; the order may give the charge
-// back; starts are refused, passes crash, and an
-// operator resets, with a new key only where the library asks for one. Never
-// may two charges for one order stand, or an order be paid by a charge that
-// was given back, unless a reset said so (NextKey).
+// till is a random life of an order that pays through a child, with a provider
+// that knows a charge by its key alone. The child charges in a saved call or in
+// its body, in one generation or two; the order may give the charge back;
+// starts are refused, passes crash, and an operator resets, with a new key only
+// where the library asks for one. Never may two charges for one order stand, or
+// an order be paid by a charge that was given back, unless a reset said so
+// (NextKey).
 type till struct {
 	t        *testing.T
 	r        *rand.Rand

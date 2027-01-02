@@ -33,9 +33,9 @@ const DefaultRetries = 3
 // DefaultWriteTimeout ends a write.
 const DefaultWriteTimeout = 30 * time.Second
 
-// WithPrefix sets the table and index name prefix: lower-case letters,
-// digits and underscores, at most 31. For another Postgres schema, open the database with
-// its search_path.
+// WithPrefix sets the table and index name prefix: lower-case letters, digits and
+// underscores, at most 31. For another Postgres schema, open the database with its
+// search_path.
 func WithPrefix(p string) Option { return func(s *Store) { s.prefix = p } }
 
 // WithRetries is how often a write starts again after it failed (two writers

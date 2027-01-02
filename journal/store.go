@@ -389,8 +389,9 @@ func (s *Store) Begin(ctx context.Context, req BeginRequest) (b Begun, err error
 	return b, err
 }
 
-// takeForOperator gives a run to an operator, for a change and not for a pass:
-// it is never made, resumed or judged due here. A request with Undone marks the run and takes none. st is nil when there is none.
+// takeForOperator gives a run to an operator, for a change and not for a pass: it is never made,
+// resumed or judged due here. A request with Undone marks the run and takes none. st is nil when
+// there is none.
 func (s *Store) takeForOperator(tx Tx, st *RunState, req BeginRequest) (Begun, error) {
 	if st == nil {
 		return Begun{}, fmt.Errorf("%w: run %s", ErrNotFound, req.Run)

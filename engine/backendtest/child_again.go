@@ -155,10 +155,10 @@ func againRamp(t *testing.T, h Harness) {
 	}
 }
 
-// deadEnds: a run that was asked to cancel and whose worker died ends at the
-// next claim of any worker, also of one that has no body for it, no free slot, no key of
-// it or another queue, and also when its flow is paused. Without that a parent that waits for the
-// child to stop would wait for ever.
+// deadEnds: a run that was asked to cancel and whose worker died ends at the next claim of any
+// worker, also of one that has no body for it, no free slot, no key of it or another queue, and
+// also when its flow is paused. Without that a parent that waits for the child to stop would wait
+// for ever.
 func deadEnds(t *testing.T, h Harness) {
 	const lacksKey = "lacks its key"
 	serves := func(flow string, version, max int) func(*backend.ClaimRequest) {

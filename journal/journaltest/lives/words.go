@@ -174,9 +174,9 @@ type Clock = overtime.Clock
 // WordStore is what these lives need of a store.
 type WordStore struct {
 	journal.InlineStore
-	// Prune forgets all that ended before the time. The store holds no other run that
-	// is still needed.
-	// It deletes n runs at most: one that is cut off has deleted an order and not its children.
+	// Prune forgets all that ended before the time. The store holds no other run that is still
+	// needed. It deletes n runs at most: one that is cut off has deleted an order and not its
+	// children.
 	Prune func(before time.Time, n int) error
 	// Forget is called when the process that ran the order died, and its holds with it.
 	// nil: no process dies.

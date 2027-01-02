@@ -23,11 +23,11 @@ const (
 	callChunk    = 500              // calls per PutCalls
 )
 
-// Reconciler fills what the Recorder's observer missed (the observer sees
-// each notice at most once, so a copy that must be complete reads the
-// journal too). Each pass reads the engine's runs a page at
-// a time, going on from where the last pass stopped and starting again at
-// the first page after the last, and for each run:
+// Reconciler fills what the Recorder's observer missed (the observer sees each
+// notice at most once, so a copy that must be complete reads the journal too).
+// Each pass reads the engine's runs a page at a time, going on from where the
+// last pass stopped and starting again at the first page after the last, and
+// for each run:
 //
 //   - a run that stopped (done, cancelled, failed, changed) whose row
 //     changed since it was last copied in full is copied in full from the
@@ -38,10 +38,10 @@ const (
 //   - anything else is left alone.
 //
 // A Reconciler with WithRetention: a run the history does not hold, or holds as ended (a row a
-// late notice made after a prune), whose end is already past the
-// retention's age is not copied, so a pruned run is never copied back while
-// the engine still keeps it; the next prune drops such a row. A row not
-// ended is copied, so a run that ended without a notice is pruned too.
+// late notice made after a prune), whose end is already past the retention's age is not
+// copied, so a pruned run is never copied back while the engine still keeps it; the next prune
+// drops such a row. A row not ended is copied, so a run that ended without a notice is pruned
+// too.
 //
 // It never changes a run on the engine. It shares the Recorder's store,
 // clock, bounds and Redactor, so its copies are kept as the observer's are.

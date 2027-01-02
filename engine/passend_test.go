@@ -114,9 +114,8 @@ func TestAFailedClockAtTheEndOfAPassIsAskedAgain(t *testing.T) {
 	})
 }
 
-// Every way a pass can end tells its Observers exactly once, after its
-// running notice: the end has Left and, when the
-// pass settled, the status it wrote.
+// Every way a pass can end tells its Observers exactly once, after its running
+// notice: the end has Left and, when the pass settled, the status it wrote.
 func TestEveryPassEndsOnce(t *testing.T) {
 	for name, way := range passWays() {
 		t.Run(name, func(t *testing.T) {

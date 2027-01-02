@@ -118,12 +118,12 @@ type callSettings struct {
 // RetryOption is what Retry returns.
 type RetryOption struct{ p RetryPolicy }
 
-// Retry says how a call tries again; on Define it is the default for the
-// flow's calls. A failed try is retried inside the call, under the same
-// CallKey, and the body sees only the last outcome. A loop around the call does not
-// do that: each round is a new request with a new key. Without a policy a call fails
-// at its first failed try. What the body does after the call waits until its last try is
-// over, which a long Until puts off for days: give work that need not wait a branch of [Go].
+// Retry says how a call tries again; on Define it is the default for the flow's calls. A
+// failed try is retried inside the call, under the same CallKey, and the body sees only the
+// last outcome. A loop around the call does not do that: each round is a new request with a
+// new key. Without a policy a call fails at its first failed try. What the body does after
+// the call waits until its last try is over, which a long Until puts off for days: give work
+// that need not wait a branch of [Go].
 //
 // A try that failed may have done its work: the reply was lost, or the codec could not
 // take the result. So give a policy to an action that sends its key, or whose work may
@@ -156,12 +156,12 @@ type TimeoutOption struct{ d time.Duration }
 // still, and so does that of a Wait or Select for the children of a Spawn (Done, Ended). That
 // of a wait for signals from outside alone goes on, since it is often a date.
 //
-// On Define it bounds the whole run, every generation of it, and ends it cancelled: no line of
-// it runs any more, so it gives nothing back, and it takes no reset. For a flow that moves
-// money put a Timeout on each Wait and an Until into each Retry instead.
-// On Define a time below 0 is refused with ErrMisuse. That time starts with the run, or at its At, so
-// the wait in a queue counts, and a pause does too (Engine.Pause). It starts again at a
-// resume, at a reset, and when a parent starts the child again.
+// On Define it bounds the whole run, every generation of it, and ends it cancelled: no line of it
+// runs any more, so it gives nothing back, and it takes no reset. For a flow that moves money put a
+// Timeout on each Wait and an Until into each Retry instead. On Define a time below 0 is refused
+// with ErrMisuse. That time starts with the run, or at its At, so the wait in a queue counts, and a
+// pause does too (Engine.Pause). It starts again at a resume, at a reset, and when a parent starts
+// the child again.
 func Timeout(d time.Duration) TimeoutOption { return TimeoutOption{d} }
 
 func (o TimeoutOption) defineOpt(s *flowSettings) { s.timeout = o.d }

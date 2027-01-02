@@ -7,11 +7,11 @@
 // commits megabytes of machine code that no review reads and that stays in
 // the history for good. A gate check catches it before it is proposed.
 //
-// Usage: go run ./internal/tools/bincheck FILE...
-// `task bin:check` passes every file git tracks or would track
-// (git ls-files --cached --others --exclude-standard), so ignored build
-// output is skipped and an unignored one is caught before it is committed.
-// It exits 1 and prints the path and kind of every compiled program.
+// Usage: go run ./internal/tools/bincheck FILE... `task bin:check` passes every
+// file git tracks or would track (git ls-files --cached --others
+// --exclude-standard), so ignored build output is skipped and an unignored one
+// is caught before it is committed. It exits 1 and prints the path and kind of
+// every compiled program.
 package main
 
 import (

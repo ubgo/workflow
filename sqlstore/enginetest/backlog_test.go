@@ -240,10 +240,9 @@ func (r *twoOverTwo) runBoth() {
 	}
 }
 
-// TestTwoRefusalsAtOnceMakeNoCircle: two runs hold a slot each,
-// and at the same moment each asks for the other's besides its own. Whichever
-// is refused second gives back what it holds, so one of them runs, and then
-// the other.
+// TestTwoRefusalsAtOnceMakeNoCircle: two runs hold a slot each, and at the same
+// moment each asks for the other's besides its own. Whichever is refused second
+// gives back what it holds, so one of them runs, and then the other.
 func TestTwoRefusalsAtOnceMakeNoCircle(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		loc := e.Loc(t)

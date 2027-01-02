@@ -104,13 +104,13 @@
 //
 // # What goes wrong
 //
-// [Encrypted] refuses a key of the wrong size, an id used twice, and one secret
-// used for both kinds, with workflow.ErrMisuse. A host that lacks a key gets a
-// *journal.MissingKeyError that names it. The run is not harmed: an engine
-// gives it back for a host that has the key, and RunInline returns the error. A
-// payload that was changed does not open, and neither does one that was copied
-// into a run of another flow or with another key. Runs of one flow that had the
-// same key, one after the other, do open each other's payloads.
-// So do the payloads of one run: somebody who can write to the store can put one in the
-// place of another. Encryption keeps readers out, not writers.
+// [Encrypted] refuses a key of the wrong size, an id used twice, and one secret used
+// for both kinds, with workflow.ErrMisuse. A host that lacks a key gets a
+// *journal.MissingKeyError that names it. The run is not harmed: an engine gives it
+// back for a host that has the key, and RunInline returns the error. A payload that was
+// changed does not open, and neither does one that was copied into a run of another
+// flow or with another key. Runs of one flow that had the same key, one after the
+// other, do open each other's payloads. So do the payloads of one run: somebody who can
+// write to the store can put one in the place of another. Encryption keeps readers out,
+// not writers.
 package codec

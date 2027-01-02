@@ -27,13 +27,13 @@ type Journal interface {
 	// has another mark than req.Seen. It answers the status changes it committed.
 	Reset(ctx context.Context, run RunID, lease Lease, req ResetRequest) ([]Change, error)
 
-	// Deliver keeps a signal (Record.ID its name, Output its payload) and, in
-	// the same write, wakes the run: a waiting run becomes due, a running one
-	// is due again when it parks. A delivery id the run already has keeps
-	// nothing and returns nil. A run that ended refuses it with ErrRunEnded, but
-	// for the library's own signals, which go to its history. An answer to one wait
-	// (its delivery id is an AnswerID) is refused with ErrNotWaiting when the run does
-	// not wait there now. It needs no lease: anyone may send. It answers the status changes it committed.
+	// Deliver keeps a signal (Record.ID its name, Output its payload) and, in the same write, wakes
+	// the run: a waiting run becomes due, a running one is due again when it parks. A delivery id
+	// the run already has keeps nothing and returns nil. A run that ended refuses it with
+	// ErrRunEnded, but for the library's own signals, which go to its history. An answer to one
+	// wait (its delivery id is an AnswerID) is refused with ErrNotWaiting when the run does not
+	// wait there now. It needs no lease: anyone may send. It answers the status changes it
+	// committed.
 	Deliver(ctx context.Context, run RunID, sig Record) ([]Change, error)
 
 	// Input reads one record's saved input (the run page, undo, the message
@@ -100,16 +100,15 @@ type ResetRequest struct {
 	// which to take. A run that gave something back only goes forward:
 	// workflow.Compensating says what to do when one of several was not given back.
 	From string
-	// NextKey names calls at or after From (or FromBody) whose requests get a new
-	// key, as after a definite decline; on a Call or Spawn, the child becomes a
-	// new one. A call that only an earlier attempt made can be named too, and
-	// means the request that the newest of them made. One item of a Spawn is
-	// "payouts#0/9f3a#2": the hash as the plan prints it, or the whole one. A Spawn
-	// takes along the items that earlier attempts gave to others of its id and that no
-	// call of the current one has: the plan names each.
-	// A no to the new request says nothing of what the replaced key did.
-	// On a Call or Spawn it is a yes to all that the replaced child did until the reset is
-	// made. With Seen, that is what the plan showed.
+	// NextKey names calls at or after From (or FromBody) whose requests get a new key, as
+	// after a definite decline; on a Call or Spawn, the child becomes a new one. A call
+	// that only an earlier attempt made can be named too, and means the request that the
+	// newest of them made. One item of a Spawn is "payouts#0/9f3a#2": the hash as the plan
+	// prints it, or the whole one. A Spawn takes along the items that earlier attempts
+	// gave to others of its id and that no call of the current one has: the plan names
+	// each. A no to the new request says nothing of what the replaced key did. On a Call
+	// or Spawn it is a yes to all that the replaced child did until the reset is made.
+	// With Seen, that is what the plan showed.
 	NextKey []string
 	// Seen is the Mark of the plan that somebody looked at. The reset is made only while a
 	// plan of the same request would still be that one, and otherwise returns
@@ -130,9 +129,8 @@ type ResetRequest struct {
 	// It holds at every depth: a child that starts again keeps its own done children too.
 	// But that child itself starts from its start, and sleeps its whole sleep again.
 	KeepDone bool
-	// DropSignals leaves the signals that waits at or after From took taken
-	// in the old attempt. Without it they are kept again, in the order the
-	// store first kept them.
+	// DropSignals leaves the signals that waits at or after From took taken in the old
+	// attempt. Without it they are kept again, in the order the store first kept them.
 	// A signal that no wait took yet stays kept either way: with DropSignals a new wait
 	// with SinceReached passes over it, and a plain Wait takes it.
 	DropSignals bool

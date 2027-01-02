@@ -23,10 +23,9 @@ func onList(names ...string) string {
 	return "; may still stand: " + strings.Join(names, ", ") + whatHolds
 }
 
-// An order has a parcel, which pays two things, may give them back itself, and ends done.
-// Then the order fails and gives nothing back. Its error names the parcel whenever Standings has
-// one of the payments below it that is not surely back.
-// Spawn: the parcel is an item of a group.
+// An order has a parcel, which pays two things, may give them back itself, and ends done. Then
+// the order fails and gives nothing back. Its error names the parcel whenever Standings has one
+// of the payments below it that is not surely back. Spawn: the parcel is an item of a group.
 func TestAnErrorNamesAChildThatMayHaveLeftSomething(t *testing.T) {
 	lost := errors.New("no reply")
 	for name, c := range map[string]struct {

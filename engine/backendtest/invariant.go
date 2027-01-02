@@ -48,8 +48,7 @@ type invIn struct {
 // Invariants starts, cancels, signals, resets and resumes runs at random on several
 // engines over one backend, while limits change, flows and the queue are paused, calls
 // stall and workers stop. The runs call and spawn children, and go on as new under other
-// limit keys. It checks
-// that
+// limit keys. It checks that
 //   - a limit key never has more running runs than the highest cap in force
 //     since its oldest live run started;
 //   - no run is lost: when the limits and the pause are lifted, the signals sent and

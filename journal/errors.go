@@ -78,8 +78,8 @@ const codePermanent = "permanent"
 const codeTimeout = "timeout"
 
 // CodePartial takes the place of the code "permanent" in the error of a failed run
-// that did other work which stands, or may: the last call of
-// it was refused, and the whole of it was not.
+// that did other work which stands, or may: the last call of it was refused, and
+// the whole of it was not.
 const CodePartial = "partial"
 
 // hasCode reports whether the codes, joined with "+", have this one.

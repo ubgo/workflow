@@ -13,10 +13,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestUnpauseWakesOtherProcesses: an
-// unpause written by another process makes the runs it covers claimable,
-// so it sends the wake notification; a listening worker picks the run up
-// well before its poll.
+// TestUnpauseWakesOtherProcesses: an unpause written by another process makes
+// the runs it covers claimable, so it sends the wake notification; a listening
+// worker picks the run up well before its poll.
 func TestUnpauseWakesOtherProcesses(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	e := enginetest.Postgres(dsn)

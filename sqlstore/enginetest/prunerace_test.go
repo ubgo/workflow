@@ -209,10 +209,10 @@ func TestMarkRacesTheParentsPrune(t *testing.T) {
 	}
 }
 
-// TestPruneReadsNoWholeTable (Postgres): beside a live parent
-// that made most of the runs, and with the planner's statistics saying so, a
-// prune of runs that made nothing reads about as many rows as it prunes, not
-// the table once for each of them.
+// TestPruneReadsNoWholeTable (Postgres): beside a live parent that made most of
+// the runs, and with the planner's statistics saying so, a prune of runs that
+// made nothing reads about as many rows as it prunes, not the table once for
+// each of them.
 func TestPruneReadsNoWholeTable(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	r := newPruneRig(t, e)

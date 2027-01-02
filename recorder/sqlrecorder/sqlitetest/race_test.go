@@ -266,8 +266,8 @@ func TestMigrateLeavesAWriterAlone(t *testing.T) {
 }
 
 // A Migrate cancelled as it takes the write lock, with it or before, does not keep it: the next
-// writer has it at once. An in-memory database, which lives in its one
-// connection, keeps its rows.
+// writer has it at once. An in-memory database, which lives in its one connection, keeps its
+// rows.
 func TestCancelledMigrateLeavesNoLock(t *testing.T) {
 	for name, c := range map[string]struct {
 		dsn   string

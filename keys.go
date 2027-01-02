@@ -34,10 +34,9 @@ import (
 //	a schedule's slot      ~schedule/<flow>/<name>
 //	a later generation     i_<sha256(<first instance>/g<N>/<h>), 32 hex digits>
 //
-// h is the first 16 hex digits of the run's key hash of the canonical input,
-// k how many equal requests came before (of a send: that the host took), j how many definite declines the
-// request had. An id cannot hold "#", "/" or "~", so every form reads back one
-// way only.
+// h is the first 16 hex digits of the run's key hash of the canonical input, k how many equal
+// requests came before (of a send: that the host took), j how many definite declines the request
+// had. An id cannot hold "#", "/" or "~", so every form reads back one way only.
 
 const (
 	maxIDLen   = 128 // an id, a signal name, a flow name

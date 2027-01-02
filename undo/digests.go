@@ -11,12 +11,12 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// runDigests holds, for the target and every child the plan read, a digest of
-// what the run held then: its first instance, which a new run with an old id does
-// not have, its status, generation and attempt, and every record's key, status,
-// order and tries. A resume that ends where it began
-// still adds or changes records, so it changes the digest. A cancel of a run that had
-// stopped does no work, so it changes none (statusOf, recordsOf).
+// runDigests holds, for the target and every child the plan read, a digest of what
+// the run held then: its first instance, which a new run with an old id does not
+// have, its status, generation and attempt, and every record's key, status, order and
+// tries. A resume that ends where it began still adds or changes records, so it
+// changes the digest. A cancel of a run that had stopped does no work, so it changes
+// none (statusOf, recordsOf).
 type runDigests map[journal.RunID]string
 
 // digestOf is the digest of one run.

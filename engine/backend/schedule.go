@@ -43,9 +43,9 @@ type Scheduler interface {
 	// ListSchedules returns every schedule, paused ones too. When it cannot read
 	// some of them it returns the others, and a *DamagedError.
 	ListSchedules(ctx context.Context) ([]ScheduleRow, error)
-	// FireDue returns up to n schedules that are due by the backend's clock and
-	// not paused, those that are due longest first, then by flow and name. It changes nothing: Advance does. One it cannot read is logged
-	// and passed over, and takes the place of no other.
+	// FireDue returns up to n schedules that are due by the backend's clock and not paused, those
+	// that are due longest first, then by flow and name. It changes nothing: Advance does. One it
+	// cannot read is logged and passed over, and takes the place of no other.
 	FireDue(ctx context.Context, n int) ([]ScheduleRow, error)
 	// Advance moves the Next of a schedule to next and saves the tick and its run; a
 	// zero tick keeps the last one. seen is the row as FireDue returned it. A pause does

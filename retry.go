@@ -25,30 +25,28 @@ import (
 // stop of the worker cut off did not fail, and is made again all the same, so an
 // action may run twice with this policy too.
 //
-// With Attempts it ends after that many tries, with
-// Until at that time, and with both at whichever comes first. One that has a delay
-// and neither of the two never retries, and nobody means that: it is refused with
-// ErrMisuse, by Define and by the call, and so is a field below 0 or a Jitter above 1, but for
-// the Until of a call. The backoff
-// doubles; a curve of its own is DelayFor.
+// With Attempts it ends after that many tries, with Until at that time, and with both at
+// whichever comes first. One that has a delay and neither of the two never retries, and nobody
+// means that: it is refused with ErrMisuse, by Define and by the call, and so is a field below
+// 0 or a Jitter above 1, but for the Until of a call. The backoff doubles; a curve of its own
+// is DelayFor.
 type RetryPolicy struct {
 	Attempts int           // tries in all, the first included, without those a crash cut off; 1: no retry
 	Initial  time.Duration // the first delay, doubled up to Max; 0: the next try is due at once
 	Max      time.Duration // the longest delay of the backoff; 0: no bound. It does not cut one from RetryAfter or DelayFor
 	Jitter   float64       // from 0 to 1: 0.2 moves each delay by up to 20% either way, never past Max
-	// No try starts this long after the first one, also when the run was stopped or
-	// was paused or waited in a queue meanwhile. A reset that makes the call again gives it the whole
-	// time again. When the next try would be due then or later, the call, or the job, fails at
-	// once with the last error and does not wait for the time to pass. So a failure does not say
-	// that the time is over. Set it well above the worker's poll; 0: no end.
-	// For a time you compute for one call, as with time.Until, give -1 when it is exactly 0.
-	// Below 0 the time is over already: the first try is made, as with any Until, and no second
-	// one. For no try at all give the call a Timeout below 0. Define refuses an Until below 0.
-	// Alone, with Initial 0, the tries follow each other with no pause until then:
-	// give it a delay.
+	// No try starts this long after the first one, also when the run was stopped or was paused or
+	// waited in a queue meanwhile. A reset that makes the call again gives it the whole time again.
+	// When the next try would be due then or later, the call, or the job, fails at once with the
+	// last error and does not wait for the time to pass. So a failure does not say that the time is
+	// over. Set it well above the worker's poll; 0: no end. For a time you compute for one call, as
+	// with time.Until, give -1 when it is exactly 0. Below 0 the time is over already: the first
+	// try is made, as with any Until, and no second one. For no try at all give the call a Timeout
+	// below 0. Define refuses an Until below 0. Alone, with Initial 0, the tries follow each other
+	// with no pause until then: give it a delay.
 	Until time.Duration
-	// DelayFor chooses the delay for an error: true waits that long, false
-	// uses the backoff. A time below 0 counts as 0. It never stops a retry; Permanent does.
+	// DelayFor chooses the delay for an error: true waits that long, false uses the
+	// backoff. A time below 0 counts as 0. It never stops a retry; Permanent does.
 	DelayFor func(err error) (time.Duration, bool)
 }
 
@@ -177,25 +175,24 @@ func Permanent(err error) error {
 	return permanentError{err}
 }
 
-// IsPermanent reports whether an error is permanent, on every pass. An error
-// type with its own Permanent() bool method counts too. So does the error of a
-// Call whose child failed with a permanent one, and that of a whole run (Result,
-// RunInline), but only when nothing the run did stands, or all of it was given back.
-// A child that charged and was then refused a parcel gives false, and its text says
-// "may still stand: charge#0". Ask undo.Plan before you pay or give back by that text, as
-// the doc of package undo says. A call counts as work unless its action is ReadOnly or
-// NoEffect. Of Result, Final and RunInline an error that is no
-// *RunError is never permanent, nor is that of a run that stopped as changed.
+// IsPermanent reports whether an error is permanent, on every pass. An error type with
+// its own Permanent() bool method counts too. So does the error of a Call whose child
+// failed with a permanent one, and that of a whole run (Result, RunInline), but only when
+// nothing the run did stands, or all of it was given back. A child that charged and was
+// then refused a parcel gives false, and its text says "may still stand: charge#0". Ask
+// undo.Plan before you pay or give back by that text, as the doc of package undo says. A
+// call counts as work unless its action is ReadOnly or NoEffect. Of Result, Final and
+// RunInline an error that is no *RunError is never permanent, nor is that of a run that
+// stopped as changed.
 //
 // It is false too for a call whose last try was refused while an attempt before a reset
 // did the work, or while an earlier try or attempt may have: only a refusal under the
 // same key settles what nobody knew. So it is when that attempt made the call with
 // another input, such as another amount: the refusal says nothing of the first, which
-// stands beside it. NextKey is the exception: the no to the new request
-// says nothing of what a [Keyed] action did under the replaced key, and is permanent all
-// the same. The run's own error still names that work when the run ends on a permanent
-// error. And it is false for work that was done and whose result could not be saved
-// ([ErrUnsaved]).
+// stands beside it. NextKey is the exception: the no to the new request says nothing of
+// what a [Keyed] action did under the replaced key, and is permanent all the same. The
+// run's own error still names that work when the run ends on a permanent error. And it
+// is false for work that was done and whose result could not be saved ([ErrUnsaved]).
 //
 // An error that wraps another speaks for it: [Permanent], or a Permanent() that is true,
 // covers an error inside that says it is not permanent, and a Permanent() that is false

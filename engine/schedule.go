@@ -93,16 +93,15 @@ func (e *Engine) scheduler() (backend.Scheduler, error) {
 	return boundedScheduler{e: e, sc: sc}, nil
 }
 
-// PutSchedule changes a schedule by hand, such as from an admin page: its times,
-// input and options. The change stays when a worker with the same code starts
-// again, until code with a higher Revision replaces it. A schedule that does not
-// exist is made; code that declares its name later replaces that one at any Revision,
-// also at 0, since no code has declared it before. It returns the error of a schedule that workflow.Schedule
-// refused; ErrMisuse for one with no flow, no name, a misfire policy that does not
-// exist, FireAll with SkipIfRunning, an expression that does not parse or that never fires, or a time zone that is time.Local or
-// that nobody could load by its name; the error of the flow's body when
-// that is registered here and cannot read the input; and ErrUnsupported when the
-// backend has no schedules (backend.CapSchedules).
+// PutSchedule changes a schedule by hand, such as from an admin page: its times, input and options.
+// The change stays when a worker with the same code starts again, until code with a higher Revision
+// replaces it. A schedule that does not exist is made; code that declares its name later replaces
+// that one at any Revision, also at 0, since no code has declared it before. It returns the error
+// of a schedule that workflow.Schedule refused; ErrMisuse for one with no flow, no name, a misfire
+// policy that does not exist, FireAll with SkipIfRunning, an expression that does not parse or that
+// never fires, or a time zone that is time.Local or that nobody could load by its name; the error
+// of the flow's body when that is registered here and cannot read the input; and ErrUnsupported
+// when the backend has no schedules (backend.CapSchedules).
 func (e *Engine) PutSchedule(ctx context.Context, d workflow.ScheduleDef) error {
 	if err := hostkit.HostCall(ctx, "PutSchedule"); err != nil {
 		return err
@@ -203,9 +202,9 @@ func (e *Engine) setSchedulePaused(ctx context.Context, flow, name string, pause
 }
 
 // DeleteSchedule removes a schedule. Runs it started continue. A tick that a worker is
-// starting at that moment may still start its run. A worker whose
-// code still declares it makes it again at its next start, so take it out of the
-// code too. Its errors are those of PauseSchedule.
+// starting at that moment may still start its run. A worker whose code still declares
+// it makes it again at its next start, so take it out of the code too. Its errors are
+// those of PauseSchedule.
 func (e *Engine) DeleteSchedule(ctx context.Context, flow, name string) error {
 	if err := hostkit.HostCall(ctx, "DeleteSchedule"); err != nil {
 		return err
@@ -495,14 +494,14 @@ func (r *tickRefusal) Error() string {
 
 func (r *tickRefusal) Unwrap() error { return r.err }
 
-// startTick creates the run of one tick through the start interceptors, as
-// every start goes: the schedule made the tick's key, so the
-// interceptors read the library's origin, and what they may change is the
-// run's labels, source, queue and priority, as for a child. A refusal, or an
-// interceptor that returns without calling next, is a *tickRefusal. A panic before
-// next is none, and neither is what an interceptor answered after ctx had ended, by its
-// time or with its worker: the tick is tried again. Once next is entered the tick's own
-// result counts, whatever the interceptor returns after it.
+// startTick creates the run of one tick through the start interceptors, as every start
+// goes: the schedule made the tick's key, so the interceptors read the library's
+// origin, and what they may change is the run's labels, source, queue and priority, as
+// for a child. A refusal, or an interceptor that returns without calling next, is a
+// *tickRefusal. A panic before next is none, and neither is what an interceptor
+// answered after ctx had ended, by its time or with its worker: the tick is tried
+// again. Once next is entered the tick's own result counts, whatever the interceptor
+// returns after it.
 func (e *Engine) startTick(ctx context.Context, d workflow.ScheduleDef, t time.Time) (id workflow.RunID, existing bool, err error) {
 	nr, err := e.tickRun(ctx, d, t)
 	if err != nil {

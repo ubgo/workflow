@@ -117,10 +117,10 @@ const (
 
 // TestBucketsReserveAcrossProcesses: four processes reserve one key at once,
 // 100 each, on a bucket of 50 that leaks one a second, by one fixed clock. None
-// begins before all of them have opened the store.
-// Each reservation is a slot of one queue, so the 400 waits are exactly 0
-// fifty times and then 1s, 2s, ... 350s, once each: a lost reservation
-// leaves a gap, a doubled one repeats a wait.
+// begins before all of them have opened the store. Each reservation is a slot
+// of one queue, so the 400 waits are exactly 0 fifty times and then 1s, 2s, ...
+// 350s, once each: a lost reservation leaves a gap, a doubled one repeats a
+// wait.
 func TestBucketsReserveAcrossProcesses(t *testing.T) {
 	if os.Getenv(envReserveChild) != "" {
 		reserveChild(t)

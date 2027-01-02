@@ -10,14 +10,14 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// Prune implements backend.Pruner: it deletes up to N runs that ended before
-// Before, and the old generations of up to N that have not ended; it answers
-// the runs it deleted. A kept key keeps its final status and what tells a
-// repeat of its start from another request, until KeysBefore. A child stays
-// while its parent may ask for it again, and the undo of a run while that run is
-// there, so each deleted run has those looked at again that it kept.
-// The backend prunes nothing by itself: without a call the runs stay in memory. With an
-// N of 0 or below it deletes nothing, no kept key either.
+// Prune implements backend.Pruner: it deletes up to N runs that ended before Before,
+// and the old generations of up to N that have not ended; it answers the runs it
+// deleted. A kept key keeps its final status and what tells a repeat of its start from
+// another request, until KeysBefore. A child stays while its parent may ask for it
+// again, and the undo of a run while that run is there, so each deleted run has those
+// looked at again that it kept. The backend prunes nothing by itself: without a call
+// the runs stay in memory. With an N of 0 or below it deletes nothing, no kept key
+// either.
 func (b *Backend) Prune(_ context.Context, req backend.PruneRequest) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

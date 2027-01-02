@@ -13,12 +13,11 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestAnyClaimEndsACancelledDeadRun: a run that was asked to
-// cancel and whose lease is over is ended by the next claim, though that
-// worker serves neither its flow nor its version, holds none of its keys, has
-// no free slot, and its flow and queue are paused. Before the lease is over, or
-// with no cancel asked, no claim touches it; a renewal after the request moves
-// the time.
+// TestAnyClaimEndsACancelledDeadRun: a run that was asked to cancel and whose
+// lease is over is ended by the next claim, though that worker serves neither
+// its flow nor its version, holds none of its keys, has no free slot, and its
+// flow and queue are paused. Before the lease is over, or with no cancel asked,
+// no claim touches it; a renewal after the request moves the time.
 func TestAnyClaimEndsACancelledDeadRun(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for name, tc := range map[string]struct {
@@ -194,10 +193,10 @@ func TestLookingForTheDeadReadsNoTable(t *testing.T) {
 	}
 }
 
-// TestALateRenewalKeepsARunFromItsEnd (Postgres): a claim found
-// two cancelled runs whose lease was over. While it ends the first, stopped
-// by a trigger, the second's worker, slow and not dead, renews. The claim
-// judges each run again under its lock, so the second keeps running.
+// TestALateRenewalKeepsARunFromItsEnd (Postgres): a claim found two cancelled
+// runs whose lease was over. While it ends the first, stopped by a trigger, the
+// second's worker, slow and not dead, renews. The claim judges each run again
+// under its lock, so the second keeps running.
 func TestALateRenewalKeepsARunFromItsEnd(t *testing.T) {
 	r := newDeadRig(t, enginetest.PostgresOnly(t))
 	first := r.running(nil)

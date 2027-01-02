@@ -88,8 +88,8 @@ func TestPauseWritesLiveRunsOnly(t *testing.T) {
 // TestPauseRacesCreate (Postgres): a run started while a pause of its queue begins is
 // marked when the pause has returned, whichever of the two came first, and a run started
 // while a pause ends keeps no mark of it. Three starts meet a pause for sure, the others
-// race it.
-// Also on a server, role or database whose default isolation is repeatable read.
+// race it. Also on a server, role or database whose default isolation is repeatable
+// read.
 func TestPauseRacesCreate(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	t.Run("read committed", func(t *testing.T) { pauseRacesCreate(t, enginetest.Postgres(dsn)) })
@@ -97,11 +97,11 @@ func TestPauseRacesCreate(t *testing.T) {
 }
 
 // TestFreedSlotPassesOverPausedWaiters: a freed slot wakes the key's first
-// waiters that a claim can take, so waiters of a paused flow, however many
-// and however early, never use up the wake while a waiter of another flow
-// waits beside the free slot. Twelve
-// waiters of a paused flow queue ahead of one of another flow on a key of
-// one slot; when the holder ends, the other flow's waiter must run.
+// waiters that a claim can take, so waiters of a paused flow, however many and
+// however early, never use up the wake while a waiter of another flow waits
+// beside the free slot. Twelve waiters of a paused flow queue ahead of one of
+// another flow on a key of one slot; when the holder ends, the other flow's
+// waiter must run.
 func TestFreedSlotPassesOverPausedWaiters(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const ahead = 12

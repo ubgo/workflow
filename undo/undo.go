@@ -137,18 +137,17 @@ const FlowName = "workflow.undo"
 // before that save, or that two Run calls reach at once, may be called twice, under one
 // key, and an undo that failed runs again under its own.
 //
-// Run refuses with ErrNotCovered, before undoing anything, a success of an action that is
-// not keyed after a try that failed or whose worker crashed (that try may have made an
-// effect too), and a payload its action cannot read. When the codec only cannot open one now,
-// or not on this host, it refuses with ErrNotOpened: call Run again later, or where the key is
-// held, and give nothing back by hand. It refuses with ErrNotStopped a
-// target that has not stopped, a run below it or above it that has not, and one that a
-// reset or resume moves while Run undoes it, checked before each effect and once more at
-// the end: wait, and call Run again. A child run undone alone is refused with
-// workflow.ErrMisuse when a compensation above it gave back, or may have, something that
-// it or a run below it did: undo the topmost run instead. So is an undo run: what gives
-// something back is never undone. A dry run is refused with workflow.ErrMisuse too: its
-// effects never happened.
+// Run refuses with ErrNotCovered, before undoing anything, a success of an action that is not
+// keyed after a try that failed or whose worker crashed (that try may have made an effect
+// too), and a payload its action cannot read. When the codec only cannot open one now, or not
+// on this host, it refuses with ErrNotOpened: call Run again later, or where the key is held,
+// and give nothing back by hand. It refuses with ErrNotStopped a target that has not stopped,
+// a run below it or above it that has not, and one that a reset or resume moves while Run
+// undoes it, checked before each effect and once more at the end: wait, and call Run again. A
+// child run undone alone is refused with workflow.ErrMisuse when a compensation above it gave
+// back, or may have, something that it or a run below it did: undo the topmost run instead. So
+// is an undo run: what gives something back is never undone. A dry run is refused with
+// workflow.ErrMisuse too: its effects never happened.
 //
 // Effects are counted by key: for an action that declares workflow.Keyed, every success
 // under one key is one effect, undone once with its newest result; for any other action
@@ -174,11 +173,10 @@ const FlowName = "workflow.undo"
 // An undo run counts by its call: once that gave the effect back, the effect is undone, also
 // when the run failed or was cancelled after it. One that stopped as changed or was cancelled
 // before it gave its effect back is not taken up by a second Run, which returns its error
-// again. One stops as changed when this package saves
-// other calls than the version that began it: finish it with that version. For a cancelled
-// one, look at the provider, since its call may have been cut off. Give back by hand what still
-// stands and name it in Skip, and Run goes on with the others. Plan says it before, in
-// PlannedEffect.Stuck.
+// again. One stops as changed when this package saves other calls than the version that began
+// it: finish it with that version. For a cancelled one, look at the provider, since its call
+// may have been cut off. Give back by hand what still stands and name it in Skip, and Run goes
+// on with the others. Plan says it before, in PlannedEffect.Stuck.
 //
 // Inside a flow call Run in an action or a workflow.Run. With a flow's own Ctx, also in the
 // body of a plain job, it is refused with workflow.ErrMisuse and changes nothing.

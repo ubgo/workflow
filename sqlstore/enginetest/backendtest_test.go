@@ -63,10 +63,10 @@ func (s *caseSlots) take(t *testing.T) {
 	})
 }
 
-// TestInvariants runs the engine's randomised invariant test on
-// SQLite and Postgres: several workers, random starts, cancels, signals, resets, resumes,
-// pauses, cap changes and worker stops; no key over its cap, no run lost, no saved
-// result changed. WF_INVARIANT_FOR runs it longer.
+// TestInvariants runs the engine's randomised invariant test on SQLite and Postgres:
+// several workers, random starts, cancels, signals, resets, resumes, pauses, cap changes
+// and worker stops; no key over its cap, no run lost, no saved result changed.
+// WF_INVARIANT_FOR runs it longer.
 //
 // No two writes wait for each other in a circle meanwhile. Nothing else shows one that
 // does, since a write runs again after it.

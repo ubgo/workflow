@@ -127,9 +127,9 @@ func (b *Backend) AcquireForOperator(ctx context.Context, run workflow.RunID) (j
 	return lease, err
 }
 
-// keyFree refuses a done run whose key another run holds now: a reset
-// would make two runs of one key. A hold whose operator died is ended first, as a start
-// of the key does (byKey), and saved at once: the unique key_hash is free then.
+// keyFree refuses a done run whose key another run holds now: a reset would make two
+// runs of one key. A hold whose operator died is ended first, as a start of the key
+// does (byKey), and saved at once: the unique key_hash is free then.
 func (b *Backend) keyFree(x *sqlTx, st *journal.RunState) error {
 	var (
 		id     string

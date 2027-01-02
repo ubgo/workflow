@@ -48,9 +48,9 @@ func (r *rig) is(when string, ref workflow.RunRef, want workflow.RunStatus) {
 }
 
 // The database is away for longer than a lease, while a call runs and a tick of a
-// schedule comes due. The worker stops that call, and goes
-// on by itself when the database is back: the saved call is not made again, the
-// one that was cut is, under its first key, and the tick makes its one run.
+// schedule comes due. The worker stops that call, and goes on by itself when the
+// database is back: the saved call is not made again, the one that was cut is,
+// under its first key, and the tick makes its one run.
 func TestTheDatabaseIsAwayAndComesBack(t *testing.T) {
 	r := newFakeRig(t)
 	var away atomic.Bool

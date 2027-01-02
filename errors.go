@@ -423,17 +423,16 @@ func (t *ErrorCodes) savedAs(code string, typed []byte, target any) bool {
 // registered with [RegisterErrorType]. Any other error of the action is its text
 // here: its value is seen only inside the action.
 //
-// [CallError.Code] has three codes that no exported error stands for. "abandoned":
-// the worker died during the call as often as the engine allows (its MaxReclaims),
-// or one try was cut off, by a crash or a stop, and could not start again before
-// its policy's Until. Nobody knows whether it was done: look at the provider before
-// you repeat it. "permanent": the error was marked with [Permanent], as [IsPermanent]
-// reports. "partial": the last answer was such an error, and it does not speak for all
-// that was done. Of a Call: other work of the child stands, or may, and was not given
-// back. The text names it, unless the child's last error was "partial" already: then
-// look at the child's run. It also says when a child that an attempt before a reset called
-// in this place did something, or may have. Of another call: an earlier try, or an attempt before a
-// reset, did the work, or may have.
+// [CallError.Code] has three codes that no exported error stands for. "abandoned": the worker died
+// during the call as often as the engine allows (its MaxReclaims), or one try was cut off, by a
+// crash or a stop, and could not start again before its policy's Until. Nobody knows whether it was
+// done: look at the provider before you repeat it. "permanent": the error was marked with
+// [Permanent], as [IsPermanent] reports. "partial": the last answer was such an error, and it does
+// not speak for all that was done. Of a Call: other work of the child stands, or may, and was not
+// given back. The text names it, unless the child's last error was "partial" already: then look at
+// the child's run. It also says when a child that an attempt before a reset called in this place
+// did something, or may have. Of another call: an earlier try, or an attempt before a reset, did
+// the work, or may have.
 type CallError struct {
 	Msg      string // the text of the last try's error, as it was saved
 	Attempts int    // the tries the call made

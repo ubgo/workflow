@@ -14,20 +14,18 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The engine's one rule for calls into code it does not own: a host hook
-// (an Observer, a StartInterceptor), the codec or a Backend method. Such a call may fail,
-// panic, hang or enter twice; whatever it does, a run's outcome does not
-// change, nothing is created twice and nothing saved is lost. A failure or
-// a panic while a run is held gives the run back after the give-back delay
-// and is logged (a panic in a hook the host called itself, such as a
-// StartInterceptor in Start, is raised to that caller); a call that hangs is
-// bounded by one lease when it honours its ctx (what has no ctx cannot be, and its
-// docs say so); a second entry of an
-// interceptor's next finds the first's result; one that ends its goroutine
-// (runtime.Goexit) is treated as one that panics. Every such call in a worker
-// goroutine goes through guard or apart, but for those that answer at once from
-// memory (a Name, the clock), and a loop over runs or schedules guards
-// each of them on its own, so one that panics never stops those behind it.
+// The engine's one rule for calls into code it does not own: a host hook (an Observer, a
+// StartInterceptor), the codec or a Backend method. Such a call may fail, panic, hang or
+// enter twice; whatever it does, a run's outcome does not change, nothing is created
+// twice and nothing saved is lost. A failure or a panic while a run is held gives the run
+// back after the give-back delay and is logged (a panic in a hook the host called itself,
+// such as a StartInterceptor in Start, is raised to that caller); a call that hangs is
+// bounded by one lease when it honours its ctx (what has no ctx cannot be, and its docs
+// say so); a second entry of an interceptor's next finds the first's result; one that
+// ends its goroutine (runtime.Goexit) is treated as one that panics. Every such call in a
+// worker goroutine goes through guard or apart, but for those that answer at once from
+// memory (a Name, the clock), and a loop over runs or schedules guards each of them on
+// its own, so one that panics never stops those behind it.
 
 // errPanicked marks a panic turned into an error.
 var errPanicked = errors.New("engine: a call panicked")
@@ -131,10 +129,10 @@ func stackOf(v any) []byte {
 }
 
 // bounded is ctx cut off one lease from now: a backend call that hangs and
-// honours its ctx is given up within one lease. A call that ignores its ctx
-// is not cut off (the caller waits for it); the lease's own
-// fence still stops the pass it belongs to, and every write it may make late
-// is fenced by its lease token.
+// honours its ctx is given up within one lease. A call that ignores its ctx is
+// not cut off (the caller waits for it); the lease's own fence still stops the
+// pass it belongs to, and every write it may make late is fenced by its lease
+// token.
 func (e *Engine) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, e.opt.lease)
 }

@@ -32,8 +32,8 @@ type flowRow struct {
 }
 
 // unreadableFlowError is a flow's row whose JSON does not decode, or with a number column
-// that holds none, as unreadableError is
-// for a run. A claim leaves the flow out; a call about the flow fails with it.
+// that holds none, as unreadableError is for a run. A claim leaves the flow out; a call
+// about the flow fails with it.
 type unreadableFlowError struct {
 	flow string
 	err  error

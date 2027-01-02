@@ -26,14 +26,13 @@
 // pass end that wrote no end (Observed.Left other than PassSettled) is no
 // failure. A run event's time is when it is sent: Observed carries no time.
 //
-// Each event carries the error, with no stack trace (the sending
-// goroutine's stack says nothing of the failure), level LevelError for a run and LevelWarning
-// for a try (WithLevels), the tags in names.go and a "workflow" context with
-// the run id, its instance, generation and attempt, and the try. A tag value
-// has its control characters turned into spaces and is cut to 200 bytes,
-// since Sentry drops a tag with either. The input, the output and every
-// payload are never read: an Observed record carries none of them. Error
-// text is another matter, since an error may quote what it was given:
+// Each event carries the error, with no stack trace (the sending goroutine's stack says
+// nothing of the failure), level LevelError for a run and LevelWarning for a try
+// (WithLevels), the tags in names.go and a "workflow" context with the run id, its instance,
+// generation and attempt, and the try. A tag value has its control characters turned into
+// spaces and is cut to 200 bytes, since Sentry drops a tag with either. The input, the output
+// and every payload are never read: an Observed record carries none of them. Error text is
+// another matter, since an error may quote what it was given:
 //
 //   - A try's event sends no error text: only its call's id and its codes.
 //     WithErrorText sends the action's error as the journal saved it. A
@@ -62,15 +61,14 @@
 // does not hash or drop it by default; WithEvent can (delete
 // ev.Contexts[ContextName]["run_id"], or replace it with a hash).
 //
-// The run's labels are not sent by default, since they can hold tenant or user
-// ids; WithLabels or WithAllLabels opts in, reading them from a LabelSource
-// (the engine) when the event is sent, each read bounded by
-// WithLabelTimeout. The default fingerprint groups events by flow, a try's
-// kind and action, a run error's kind, and error code (an error with no code by a hash of what
-// the event sends of it; see DefaultFingerprint), so a failure that keeps
-// coming back is one Sentry issue; the call's id is left out of it, since an
-// id built from data would split the issue (WithFingerprint replaces it).
-// WithEvent sees each event last and may change or drop it.
+// The run's labels are not sent by default, since they can hold tenant or user ids; WithLabels
+// or WithAllLabels opts in, reading them from a LabelSource (the engine) when the event is
+// sent, each read bounded by WithLabelTimeout. The default fingerprint groups events by flow,
+// a try's kind and action, a run error's kind, and error code (an error with no code by a hash
+// of what the event sends of it; see DefaultFingerprint), so a failure that keeps coming back
+// is one Sentry issue; the call's id is left out of it, since an id built from data would
+// split the issue (WithFingerprint replaces it). WithEvent sees each event last and may change
+// or drop it.
 //
 // # It never blocks
 //

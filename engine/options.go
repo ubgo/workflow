@@ -90,17 +90,16 @@ func Errors(t *workflow.ErrorCodes) Option { return optionFunc(func(o *options) 
 // a flow there; it costs a little time at each call.
 func CheckGoroutines() Option { return optionFunc(func(o *options) { o.checkGoroutines = true }) }
 
-// Observe adds a function that is called after each saved record and each change
-// of a run's status. Use it for metrics, logs and live pages. Several observers
-// all get every notice, in the order they were added. Runs are worked on side by side, and so
-// are the branches of one run, so it may be called by several goroutines at once
-// (see workflow.Observer). The worker, or the call
-// of yours that made the change, waits for it, so it must be quick: nothing can end
-// it, and one that blocks stops the worker. A panic in it is logged and changes
-// no run, but one at the notice that a run starts gives that run back, to be
-// tried again after GiveBackDelay. A start in the app's transaction (StartTx, Tx)
-// gives no notice that the run was created, since the transaction may still be
-// undone: to count runs, count those that begin. A nil function is skipped.
+// Observe adds a function that is called after each saved record and each change of a run's
+// status. Use it for metrics, logs and live pages. Several observers all get every notice, in
+// the order they were added. Runs are worked on side by side, and so are the branches of one
+// run, so it may be called by several goroutines at once (see workflow.Observer). The worker,
+// or the call of yours that made the change, waits for it, so it must be quick: nothing can
+// end it, and one that blocks stops the worker. A panic in it is logged and changes no run,
+// but one at the notice that a run starts gives that run back, to be tried again after
+// GiveBackDelay. A start in the app's transaction (StartTx, Tx) gives no notice that the run
+// was created, since the transaction may still be undone: to count runs, count those that
+// begin. A nil function is skipped.
 func Observe(f workflow.Observer) Option {
 	return optionFunc(func(o *options) {
 		if f != nil {
@@ -329,13 +328,12 @@ func Needs(caps ...backend.Capability) WorkerOption {
 	return workerFunc(func(o *workerOptions) { o.needs = append(o.needs, caps...) })
 }
 
-// MaxOf lets the app decide how many runs may hold a limit at once, such as from
-// a setting per customer. fn is asked for each limit key that starts with prefix
-// whenever a run is about to be let in, so it must be quick. Its answer replaces
-// the maximum given in LimitBy. When it fails, has no answer within one Lease, or returns
-// a Limit that is not valid, the last known maximum stays and the log says so. Of several MaxOf the
-// first one whose prefix fits a key answers for it, alone, so give the longer
-// prefix first. A nil fn is skipped.
+// MaxOf lets the app decide how many runs may hold a limit at once, such as from a setting per
+// customer. fn is asked for each limit key that starts with prefix whenever a run is about to be
+// let in, so it must be quick. Its answer replaces the maximum given in LimitBy. When it fails, has
+// no answer within one Lease, or returns a Limit that is not valid, the last known maximum stays
+// and the log says so. Of several MaxOf the first one whose prefix fits a key answers for it,
+// alone, so give the longer prefix first. A nil fn is skipped.
 //
 // A Start does not ask it. One with SkipWhenFull goes by the last answer, so a higher
 // number counts for it once a run of the key was let in again. When no run of the key is
@@ -353,9 +351,8 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 // script that calls the same API. fn returns how many slots of a limit key are in use
 // outside, and they count as taken each time a run is about to be let in, so it must be
 // quick. When it fails, or has no answer within one Lease, no run with that key is let in.
-// A number below 0 counts as 0, and is logged.
-// A worker has one such function: of several HeldOutside the last one counts, so count
-// everything in it. A nil fn is skipped.
+// A number below 0 counts as 0, and is logged. A worker has one such function: of several
+// HeldOutside the last one counts, so count everything in it. A nil fn is skipped.
 //
 // It does not keep the place of a failed run: once that run is resumed it waits like any
 // other, and another may take its place first, or it waits for the place that it is itself

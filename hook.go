@@ -132,12 +132,11 @@ func (p *pass) before(ctx context.Context, info CallInfo) context.Context {
 	return ctx
 }
 
-// after runs the host's Afters for one try, the last first, once, when the
-// try ends and before its end is saved or the run parks. isSnoozed says that the call
-// runs again after a snooze. Each gets its own
-// copy of the labels; a CallResult holds the try's error only in its saved
-// form and no slice the journal keeps. A panic
-// is recovered here and changes nothing; the host reports it.
+// after runs the host's Afters for one try, the last first, once, when the try ends
+// and before its end is saved or the run parks. isSnoozed says that the call runs
+// again after a snooze. Each gets its own copy of the labels; a CallResult holds the
+// try's error only in its saved form and no slice the journal keeps. A panic is
+// recovered here and changes nothing; the host reports it.
 func (p *pass) after(ctx context.Context, info CallInfo, saved *journal.SavedError, isSnoozed bool) {
 	// The try's error as it is saved, never the live one. Its code does not say whether the call
 	// snoozes: a no around a snooze has the code of both, and fails at once.

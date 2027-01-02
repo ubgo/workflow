@@ -71,8 +71,8 @@ func Answers(fn func(ctx context.Context, w Waiting) ([]byte, error)) InlineOpti
 }
 
 // Clock sets the clock every timer counts from, but for the Timeout of a Do or
-// Run, which is real time. A clock.Setter, as clock.Fake
-// is, is moved forward instead of slept on. nil keeps the clock there is.
+// Run, which is real time. A clock.Setter, as clock.Fake is, is moved forward
+// instead of slept on. nil keeps the clock there is.
 func Clock(c clock.Clock) InlineOption {
 	return inlineFunc(func(r *inlineRun) {
 		if c != nil {

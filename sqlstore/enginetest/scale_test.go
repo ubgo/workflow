@@ -75,10 +75,9 @@ func (l *slotLine) free(t *testing.T, ctx context.Context) {
 	}
 }
 
-// TestFreedSlotWakesFewWaiters: a key with a cap of one and n runs
-// waiting for it. When the holder ends, only as many waiters as there are
-// free slots become claimable, not all n: a slot's cost
-// does not grow with the waiters.
+// TestFreedSlotWakesFewWaiters: a key with a cap of one and n runs waiting for
+// it. When the holder ends, only as many waiters as there are free slots become
+// claimable, not all n: a slot's cost does not grow with the waiters.
 func TestFreedSlotWakesFewWaiters(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		n := scaleN()

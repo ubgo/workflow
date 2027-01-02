@@ -177,16 +177,14 @@ func (s *Store) again(ctx context.Context, l lane, may func(error) bool, fn func
 
 // once is one try of inTx, in lane l of the gate.
 //
-// On SQLite a transaction, once begun, is not cut short by its caller's
-// ctx: the driver stops a statement on a cancel by interrupting the
-// connection, and a connection interrupted inside a write transaction has
-// been seen to keep the database's write lock after it was given back, so
-// every later write waited for the busy timeout and failed. The
-// transaction is short; a ctx cancelled before it begins still stops it,
-// its waits at the gate and for a connection included, and its deadline still bounds the wait for
-// the write lock (lockWrite), so a lease renewal never waits past the fence
-// its caller set. Not so with _txlock=immediate: there the BEGIN itself waits, for up to the
-// busy timeout. The engine stops the pass at its fence all the same.
+// On SQLite a transaction, once begun, is not cut short by its caller's ctx: the driver stops a
+// statement on a cancel by interrupting the connection, and a connection interrupted inside a
+// write transaction has been seen to keep the database's write lock after it was given back, so
+// every later write waited for the busy timeout and failed. The transaction is short; a ctx
+// cancelled before it begins still stops it, its waits at the gate and for a connection included,
+// and its deadline still bounds the wait for the write lock (lockWrite), so a lease renewal never
+// waits past the fence its caller set. Not so with _txlock=immediate: there the BEGIN itself
+// waits, for up to the busy timeout. The engine stops the pass at its fence all the same.
 func (s *Store) once(ctx context.Context, l lane, fn func(x *sqlTx) error) (err error) {
 	// In until it has committed or rolled back: the rollback is deferred later, so it runs first.
 	if err := s.gate.enter(ctx, l); err != nil {
@@ -229,10 +227,9 @@ func (s *Store) once(ctx context.Context, l lane, fn func(x *sqlTx) error) (err 
 	return err
 }
 
-// read runs fn in a transaction that sees one snapshot of the database
-// (repeatable read on Postgres; a SQLite read transaction is one snapshot),
-// takes no lock, waits in lane l (gate) and is rolled back: a read never waits for a writer, never
-// blocks one, and never rewrites a row.
+// read runs fn in a transaction that sees one snapshot of the database (repeatable read on
+// Postgres; a SQLite read transaction is one snapshot), takes no lock, waits in lane l (gate) and
+// is rolled back: a read never waits for a writer, never blocks one, and never rewrites a row.
 //
 // Not so on SQLite when the app opened the file with _txlock=immediate: then each read takes
 // the write lock as it begins, and a file that is busy for the whole busy timeout refuses it:

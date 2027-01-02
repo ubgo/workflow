@@ -23,15 +23,14 @@ type ResetPlan struct {
 	// over the run and every run below it, when the run gave something back in the
 	// generation it is in: a reset makes nothing of an older one again.
 	Effects []Effect
-	// Notes are what else an operator should know: the effects inside the
-	// children that start again that are sent again with nothing to dedupe
-	// them, and those that get a new key. A call that was refused under a key
-	// that did its work in an older attempt keeps the key, and a note says so. When the
-	// body went on after a call that failed, a note names what it did then: if that call
-	// works this time, the body may never come to it, and it stands beside the call.
-	// What older attempts did and that stands is named too: of the tries of one call that sent
-	// no key the newest has its line, or is in Again, and one more line counts the others.
-	// Those on children that still run come first, StillRunning of them.
+	// Notes are what else an operator should know: the effects inside the children that start
+	// again that are sent again with nothing to dedupe them, and those that get a new key. A
+	// call that was refused under a key that did its work in an older attempt keeps the key,
+	// and a note says so. When the body went on after a call that failed, a note names what it
+	// did then: if that call works this time, the body may never come to it, and it stands
+	// beside the call. What older attempts did and that stands is named too: of the tries of
+	// one call that sent no key the newest has its line, or is in Again, and one more line
+	// counts the others. Those on children that still run come first, StillRunning of them.
 	Notes []string
 	// StillRunning is how many runs below, which the reset starts again or replaces, may
 	// still act: the first StillRunning of Notes name each, with the way out. What such a run
@@ -46,9 +45,9 @@ type ResetPlan struct {
 	Unknown []string
 	// Raises are the identities whose decline count the reset raises: those of the Do
 	// calls in Again with RaisesKey, those of children that start again as new runs, and
-	// the body of a plain job.
-	// An identity is a key without its count, so it is not equal to a NewKey
-	// ("…/charge~h2e43#0", and the NewKey is "…/charge~h2e43#0~d1"): ask RaisesKey.
+	// the body of a plain job. An identity is a key without its count, so it is not
+	// equal to a NewKey ("…/charge~h2e43#0", and the NewKey is "…/charge~h2e43#0~d1"):
+	// ask RaisesKey.
 	Raises []string
 	// Read are the other runs the plan was worked out from, below this one and
 	// above it. Notes and the names of Effects may speak of any of them: a host
@@ -68,12 +67,11 @@ type ReadRun func(RunID) (View, error)
 // PlanReset works out a reset of the run v shows. It changes nothing. Once undo.Run began on
 // the run, it takes only a reset that makes each call which that gives back anew, by NextKey:
 // one that is kept, or that goes out again under its old key, would count as paid for a
-// payment that is back by now.
-// It refuses what the reset would: a cancelled run (ErrRunEnded), a child whose end
-// the run above it took (ErrMisuse), and a reset with a compensation or an undo in its way
-// (*ForwardError). A View does not say whether a running run still has its
-// worker, nor whether another run has the key of a done one: the caller asks its
-// store. read is asked for the runs below that would start again, and for those
+// payment that is back by now. It refuses what the reset would: a cancelled run
+// (ErrRunEnded), a child whose end the run above it took (ErrMisuse), and a reset with a
+// compensation or an undo in its way (*ForwardError). A View does not say whether a running
+// run still has its worker, nor whether another run has the key of a done one: the caller
+// asks its store. read is asked for the runs below that would start again, and for those
 // above; only a run that never had either can be planned without one.
 func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 	if v.Status == RunCancelled {

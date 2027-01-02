@@ -17,8 +17,8 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestADeepDeadFamilyEnds: a dead run whose one child waits for
-// 450 of its own. All end, and each end is answered once.
+// TestADeepDeadFamilyEnds: a dead run whose one child waits for 450 of its own.
+// All end, and each end is answered once.
 func TestADeepDeadFamilyEnds(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newDeadRig(t, e)
@@ -249,8 +249,8 @@ func TestARunStartedAgainIsNotHeldDown(t *testing.T) {
 	}
 }
 
-// TestADeadEndNeedsNoRoomForWork (Postgres): work fills its part
-// of the pool. The end of a large family uses the claims' reserve throughout.
+// TestADeadEndNeedsNoRoomForWork (Postgres): work fills its part of the pool.
+// The end of a large family uses the claims' reserve throughout.
 func TestADeadEndNeedsNoRoomForWork(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	r := newDeadRig(t, e)

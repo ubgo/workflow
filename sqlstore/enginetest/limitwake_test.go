@@ -97,11 +97,11 @@ func giveUpUntil(r *wakeRig, flow string, last workflow.RunID, leave giveUp) {
 	r.t.Fatal("the last waiter was never claimable beside a free slot")
 }
 
-// TestRefusedWaiterPassesTheWakeOn: twenty waiters of a key all
-// belong to a tenant whose own limit admits none, and one behind them does
-// not. When the key's slot is freed, each woken waiter that is refused on its
-// tenant's key, admitted without the shared one, given back without an
-// admission, or failed before one, passes the wake on, until the last waiter runs.
+// TestRefusedWaiterPassesTheWakeOn: twenty waiters of a key all belong to a tenant
+// whose own limit admits none, and one behind them does not. When the key's slot
+// is freed, each woken waiter that is refused on its tenant's key, admitted
+// without the shared one, given back without an admission, or failed before one,
+// passes the wake on, until the last waiter runs.
 func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, leave := range giveUps() {
@@ -158,10 +158,10 @@ func TestUnservedWaitersHideNoOther(t *testing.T) {
 	})
 }
 
-// TestUnpauseRacesTheEndOfAHolder (Postgres): an unpause judges
-// the waiters it covers while the run that holds their key, of another flow,
-// ends. Whichever commits first, a waiter is claimable after both. A trigger
-// stops the statement in which the unpause judges them until the end is over or waits.
+// TestUnpauseRacesTheEndOfAHolder (Postgres): an unpause judges the waiters it covers
+// while the run that holds their key, of another flow, ends. Whichever commits first,
+// a waiter is claimable after both. A trigger stops the statement in which the unpause
+// judges them until the end is over or waits.
 func TestUnpauseRacesTheEndOfAHolder(t *testing.T) {
 	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	h := r.holder("other", "plan", "plan")
@@ -228,10 +228,10 @@ func busyUnderTheKey(r *wakeRig, flow string, stop <-chan struct{}, ended chan<-
 	}
 }
 
-// TestWaitersWritesTakeOneLockOrder (Postgres): while runs
-// start, are admitted and end under a key without pause, others that wait for
-// the key are cancelled all at once, and more are signalled and cancelled one
-// by one. No write is aborted for a deadlock, and every cancel is done.
+// TestWaitersWritesTakeOneLockOrder (Postgres): while runs start, are admitted
+// and end under a key without pause, others that wait for the key are cancelled
+// all at once, and more are signalled and cancelled one by one. No write is
+// aborted for a deadlock, and every cancel is done.
 func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Second)
@@ -277,10 +277,10 @@ func TestWaitersWritesTakeOneLockOrder(t *testing.T) {
 	}
 }
 
-// TestPassedOverWaiterIsWokenLater (Postgres): the only waiter of
-// a key is held by another write when the slot is freed, and that write rolls
-// back, so it never wakes the key itself. The holder's end does not wait for
-// it, and a later claim takes the waiter.
+// TestPassedOverWaiterIsWokenLater (Postgres): the only waiter of a key is held
+// by another write when the slot is freed, and that write rolls back, so it
+// never wakes the key itself. The holder's end does not wait for it, and a
+// later claim takes the waiter.
 func TestPassedOverWaiterIsWokenLater(t *testing.T) {
 	r := newWakeRig(t, enginetest.PostgresOnly(t))
 	h := r.holder("other", "plan")
@@ -314,8 +314,8 @@ func TestPassedOverWaiterIsWokenLater(t *testing.T) {
 	t.Fatal("the waiter is never claimable, though the slot is free and nothing holds it")
 }
 
-// TestUnreadableWaitersHideNoOther: the first twelve waiters
-// of a key cannot be read; the healthy one behind them gets the freed slot.
+// TestUnreadableWaitersHideNoOther: the first twelve waiters of a key cannot be
+// read; the healthy one behind them gets the freed slot.
 func TestUnreadableWaitersHideNoOther(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newWakeRig(t, e)
@@ -548,9 +548,9 @@ func (r slotTrees) handedOut(run workflow.RunID) bool {
 	return false
 }
 
-// TestHeldDownRunsTakeNoWake: the runs between a dead one and
-// the runs below it wait for a slot of a key, and stay held down, since one below
-// them cannot be read. The freed slot goes to the run of another tree.
+// TestHeldDownRunsTakeNoWake: the runs between a dead one and the runs below it
+// wait for a slot of a key, and stay held down, since one below them cannot be
+// read. The freed slot goes to the run of another tree.
 func TestHeldDownRunsTakeNoWake(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, broken := range []bool{false, true} {

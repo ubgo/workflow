@@ -97,13 +97,12 @@ type TriggerSpec struct {
 
 // TriggerSQL is the SQL of a trigger, for the app's migrations.
 type TriggerSQL struct {
-	// Create installs the trigger, or replaces the one of the same Name, also
-	// one that fired on other Ops. Its first statement fails when that one starts
-	// another flow, writes to another outbox or, on SQLite, is on another table: it is
-	// not an older version of this one. Run the statements in
-	// order, after Outbox.Migrate and in one transaction: a change made
-	// between a DROP and its CREATE writes no entry. On SQLite begin with
-	// BEGIN IMMEDIATE, or another connection can make a CREATE fail.
+	// Create installs the trigger, or replaces the one of the same Name, also one that
+	// fired on other Ops. Its first statement fails when that one starts another flow,
+	// writes to another outbox or, on SQLite, is on another table: it is not an older
+	// version of this one. Run the statements in order, after Outbox.Migrate and in
+	// one transaction: a change made between a DROP and its CREATE writes no entry. On
+	// SQLite begin with BEGIN IMMEDIATE, or another connection can make a CREATE fail.
 	Create []string
 	// Drop removes what Create installed, now or for an older spec of this Name.
 	Drop []string
@@ -259,10 +258,9 @@ func ident(what, v string) error {
 const insertColumns = "id, flow, version, input, run_key, keep_key, run_at, queue, priority, labels, " +
 	"status, attempts, due, lease_until, created_at"
 
-// triggerInsert is the INSERT a trigger runs. id, input and key are SQL: a new
-// entry ID, the input as JSON, and the run's key or NULL.
-// The entry is due from now on, as one of Write is, so a relay takes both in the order
-// they were written.
+// triggerInsert is the INSERT a trigger runs. id, input and key are SQL: a new entry
+// ID, the input as JSON, and the run's key or NULL. The entry is due from now on, as
+// one of Write is, so a relay takes both in the order they were written.
 func (o *Outbox) triggerInsert(spec TriggerSpec, id, input, key string) string {
 	now := o.base.NowNanos() // as a relay reads it, so no entry is due a moment later
 	return "INSERT INTO " + o.base.Name(tableStem) + " (" + insertColumns + ") VALUES (" +

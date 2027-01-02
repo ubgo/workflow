@@ -55,10 +55,10 @@ type BucketStore interface {
 	// one after another get due times in the order they reserved.
 	Reserve(ctx context.Context, key string, spec BucketSpec, cost float64, now time.Time) (wait time.Duration, err error)
 
-	// Observe takes in what the upstream reported for key (Shopify's "32/40"
-	// call-limit header, a GraphQL throttle status), so the bucket counts
-	// calls made by other apps on the same credential too. The reading is
-	// clamped to 0..Capacity; one that is not a number is an error (Limit refuses it first).
+	// Observe takes in what the upstream reported for key (Shopify's "32/40" call-limit
+	// header, a GraphQL throttle status), so the bucket counts calls made by other apps on
+	// the same credential too. The reading is clamped to 0..Capacity; one that is not a
+	// number is an error (Limit refuses it first).
 	//
 	// A reading may raise the level but never lowers it: the new level is
 	// the larger of the reading and the level after the leak. The level

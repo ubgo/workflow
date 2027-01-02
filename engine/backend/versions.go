@@ -59,9 +59,8 @@ type BulkMover interface {
 	// the number names the runs it could not read, which stay as they are. A large n
 	// must not keep the workers from renewing their leases: a store that locks the runs
 	// it moves does so in parts, and an error after the first part comes with the
-	// number of the runs moved so far. With
-	// f.NoRecords an answer of 0 says that no run fits now: one that was running may
-	// park with nothing saved.
+	// number of the runs moved so far. With f.NoRecords an answer of 0 says that no run
+	// fits now: one that was running may park with nothing saved.
 	MoveMatching(ctx context.Context, f MoveFilter, version, n int) (int, error)
 }
 

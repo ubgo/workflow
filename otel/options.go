@@ -55,8 +55,8 @@ func WithErrorText() Option { return func(c *config) { c.errorText = true } }
 
 // WithLabels records the run labels with these keys on every try's span, as
 // workflow.label.<key>. A run's span has none: a status notice carries no
-// labels. Labels are off by default: they can carry customer
-// ids into a trace backend. They never become metric attributes.
+// labels. Labels are off by default: they can carry customer ids into a trace
+// backend. They never become metric attributes.
 func WithLabels(keys ...string) Option {
 	set := make(map[string]bool, len(keys))
 	for _, k := range keys {

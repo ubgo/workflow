@@ -49,16 +49,15 @@ func fprintln(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, escapeArgs(a)...) 
 // table.row each cell, and printAnswer the --json output.
 func writeRaw(w io.Writer, s string) { _, _ = io.WriteString(w, s+"\n") }
 
-// escapeJSON makes valid JSON safe to print on a terminal and keeps it the
-// same JSON: JSON forbids C0 controls inside strings and allows them
-// between tokens only as space, tab, CR and LF, but it lets DEL and the C1
-// controls (U+0080 to U+009F) through raw, and a terminal acts on them.
-// Those become \u00XX escapes, which a JSON reader decodes to the same
-// characters. Format characters (bidi overrides, zero-width marks; see
-// isFormatCharacter) are escaped the same way, as a surrogate pair above U+FFFF.
-// A byte that is not UTF-8 becomes \ufffd, the character a JSON reader
-// decodes it to. Outside a string none of them is valid JSON,
-// so the caller checks json.Valid first.
+// escapeJSON makes valid JSON safe to print on a terminal and keeps it the same
+// JSON: JSON forbids C0 controls inside strings and allows them between tokens
+// only as space, tab, CR and LF, but it lets DEL and the C1 controls (U+0080 to
+// U+009F) through raw, and a terminal acts on them. Those become \u00XX escapes,
+// which a JSON reader decodes to the same characters. Format characters (bidi
+// overrides, zero-width marks; see isFormatCharacter) are escaped the same way,
+// as a surrogate pair above U+FFFF. A byte that is not UTF-8 becomes \ufffd, the
+// character a JSON reader decodes it to. Outside a string none of them is valid
+// JSON, so the caller checks json.Valid first.
 func escapeJSON(raw string) string {
 	var b strings.Builder
 	for i := 0; i < len(raw); {
@@ -105,13 +104,12 @@ func escapeArgs(a []any) []any {
 	return out
 }
 
-// escapeText makes s safe to print on a terminal: C0 control characters
-// (tab, newline and ESC included), DEL, C1 control characters
-// (U+0080 to U+009F), format characters (isFormatCharacter) and bytes that are
-// not UTF-8 are shown as Go
-// escapes (\t, \n, \r, \x1b, \u009b) instead of being sent to the
-// terminal, which would act on them (move the cursor, clear the screen,
-// set the clipboard).
+// escapeText makes s safe to print on a terminal: C0 control characters (tab,
+// newline and ESC included), DEL, C1 control characters (U+0080 to U+009F),
+// format characters (isFormatCharacter) and bytes that are not UTF-8 are shown
+// as Go escapes (\t, \n, \r, \x1b, \u009b) instead of being sent to the
+// terminal, which would act on them (move the cursor, clear the screen, set the
+// clipboard).
 func escapeText(s string) string {
 	if !needsEscape(s) {
 		return s

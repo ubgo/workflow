@@ -57,11 +57,10 @@ func startFamily(t *testing.T, ctx context.Context, be *sqlstore.Backend) (paren
 	return pr.ID, ks[0]
 }
 
-// TestSettleTx: a settle in the app's transaction
-// answers every status it changes, the run's end and its parent woken by it;
-// nothing of it is there after a rollback, and all of it is after a commit,
-// with the app's own row; a lease that is no longer the run's changes
-// nothing.
+// TestSettleTx: a settle in the app's transaction answers every status it
+// changes, the run's end and its parent woken by it; nothing of it is there
+// after a rollback, and all of it is after a commit, with the app's own row; a
+// lease that is no longer the run's changes nothing.
 func TestSettleTx(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -154,12 +153,11 @@ func (b *claimsUnderWay) beside(t *testing.T, ctx context.Context, e enginetest.
 	}
 }
 
-// TestStartTxAnnouncesNothing: an Observer hears
-// nothing of a run started in the app's transaction before the app commits,
-// and nothing ever of one rolled back; from the commit on it hears the run's
-// own pass, and no created notice. The worker looks for work while the
-// transaction is open: on Postgres it finds nothing, on SQLite it waits for the
-// file's one write lock.
+// TestStartTxAnnouncesNothing: an Observer hears nothing of a run started in
+// the app's transaction before the app commits, and nothing ever of one rolled
+// back; from the commit on it hears the run's own pass, and no created notice.
+// The worker looks for work while the transaction is open: on Postgres it finds
+// nothing, on SQLite it waits for the file's one write lock.
 func TestStartTxAnnouncesNothing(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -361,9 +359,9 @@ func TestAHeldKeyLeavesTheAppsTransactionGood(t *testing.T) {
 	})
 }
 
-// TestStartTxNeedsOneConnection: app transactions that hold
-// every connection of the pool start runs in them, though the store has never
-// read the database's clock: nothing of StartTx uses a second connection.
+// TestStartTxNeedsOneConnection: app transactions that hold every connection of
+// the pool start runs in them, though the store has never read the database's
+// clock: nothing of StartTx uses a second connection.
 func TestStartTxNeedsOneConnection(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		conns := 1

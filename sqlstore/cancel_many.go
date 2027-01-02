@@ -17,11 +17,10 @@ import (
 // cancel of 100,000 runs is 200 short writes, not one that holds every row.
 const cancelChunk = 500
 
-// CancelMatching implements backend.Querier: it cancels up to q.Limit matching
-// runs, every one when 0 and none below 0, a page to a transaction. It answers how many; 0 means
-// that none is left to cancel. An error after a page that committed comes with what was
-// cancelled before it. The runs it cannot read are told, beside the number: they stop none
-// of the others.
+// CancelMatching implements backend.Querier: it cancels up to q.Limit matching runs, every one
+// when 0 and none below 0, a page to a transaction. It answers how many; 0 means that none is
+// left to cancel. An error after a page that committed comes with what was cancelled before it.
+// The runs it cannot read are told, beside the number: they stop none of the others.
 func (b *Backend) CancelMatching(ctx context.Context, q backend.RunQuery) (int, []journal.Change, error) {
 	if q.Limit < 0 {
 		return 0, nil, nil

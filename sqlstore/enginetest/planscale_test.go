@@ -16,12 +16,12 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestSettleReadsNoWholeTable (Postgres): with one parent
-// holding most of the runs, all ended, and the planner's statistics saying
-// so, the end of a run with no children finds that out through the parent
-// index. Joined to a recursion, the same question read the whole table at
-// every end, but only once autovacuum had analyzed it, so a large fan-out was
-// fast in one run and ran past its leases in the next.
+// TestSettleReadsNoWholeTable (Postgres): with one parent holding most of the
+// runs, all ended, and the planner's statistics saying so, the end of a run
+// with no children finds that out through the parent index. Joined to a
+// recursion, the same question read the whole table at every end, but only once
+// autovacuum had analyzed it, so a large fan-out was fast in one run and ran
+// past its leases in the next.
 func TestSettleReadsNoWholeTable(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

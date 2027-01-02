@@ -180,8 +180,8 @@ func (x *sqlTx) lookAgain(ids []string, at time.Time) error {
 }
 
 // waitLess makes the transaction fail when it has waited deadWait for a row or a pause
-// lock. Its next try waits no longer either (Store.again).
-// SQLite has no such rows: one writer at a time.
+// lock. Its next try waits no longer either (Store.again). SQLite has no such rows:
+// one writer at a time.
 func (x *sqlTx) waitLess() error {
 	if !x.s.pg() {
 		return nil

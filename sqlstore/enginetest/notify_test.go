@@ -18,11 +18,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/pgnotify"
 )
 
-// TestNotifyWakesOtherProcesses: on Postgres with a
-// Listener, a run started and a signal sent by another process reach a
-// worker whose poll is far away, because the write that made them due also
-// sent a notification. Without a Listener the backend does not claim
-// CapNotify.
+// TestNotifyWakesOtherProcesses: on Postgres with a Listener, a run started and
+// a signal sent by another process reach a worker whose poll is far away,
+// because the write that made them due also sent a notification. Without a
+// Listener the backend does not claim CapNotify.
 func TestNotifyWakesOtherProcesses(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	e := enginetest.Postgres(dsn)
@@ -96,9 +95,9 @@ func TestNotifyWakesOtherProcesses(t *testing.T) {
 	}
 }
 
-// TestStartTx: a start written in the app's transaction
-// exists only if the transaction commits; Wake after the commit has it
-// picked up at once; a start that carries a signal is refused.
+// TestStartTx: a start written in the app's transaction exists only if the
+// transaction commits; Wake after the commit has it picked up at once; a start
+// that carries a signal is refused.
 func TestStartTx(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

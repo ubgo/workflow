@@ -103,10 +103,9 @@ func (e *Engine) Resume(ctx context.Context, ref workflow.RunRef) error {
 // cancel them, or wait until they end, and plan again.
 //
 // A run that waits, for a signal or a time, can be reset too. It returns ErrLeaseLost
-// while a worker or another operator holds the run (cancel it, or wait),
-// ErrRunEnded for a cancelled run, ErrExists when another
-// run holds the key by now, and ErrMisuse for a request that does not fit the
-// run, with a text that says what would.
+// while a worker or another operator holds the run (cancel it, or wait), ErrRunEnded
+// for a cancelled run, ErrExists when another run holds the key by now, and ErrMisuse
+// for a request that does not fit the run, with a text that says what would.
 func (e *Engine) Reset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) error {
 	return e.reset(ctx, ref, req, nil)
 }
@@ -187,16 +186,15 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 	_, _ = e.be.Settle(ctx, lease, journal.Settlement{Run: run, Abandon: true})
 }
 
-// PlanReset says what a Reset with the same request would do, and changes
-// nothing: which calls run again, and which of them have an effect outside that
-// has no key. It names each Do of the run itself that goes out again under a key first sent a
-// day ago or more, since a provider may have forgotten it; for those of its children look at
-// their own pages. Show it to the person who decides. It needs a backend that can
-// show histories (ErrUnsupported, backend.CapView). Where Reset would refuse, it
-// returns the same error: for a running run (journal.ErrLeaseLost), a cancelled
-// one (ErrRunEnded), a done one whose key another run has now (ErrExists), and a
-// child whose parent took its end (ErrMisuse: plan for the parent then, RunRow.Parent.Run, from
-// the call that the error names). One refusal it cannot foresee: Reset
+// PlanReset says what a Reset with the same request would do, and changes nothing: which calls
+// run again, and which of them have an effect outside that has no key. It names each Do of the
+// run itself that goes out again under a key first sent a day ago or more, since a provider may
+// have forgotten it; for those of its children look at their own pages. Show it to the person
+// who decides. It needs a backend that can show histories (ErrUnsupported, backend.CapView).
+// Where Reset would refuse, it returns the same error: for a running run
+// (journal.ErrLeaseLost), a cancelled one (ErrRunEnded), a done one whose key another run has
+// now (ErrExists), and a child whose parent took its end (ErrMisuse: plan for the parent then,
+// RunRow.Parent.Run, from the call that the error names). One refusal it cannot foresee: Reset
 // also returns journal.ErrLeaseLost while another operator changes the run.
 //
 // One error is its own: ErrMovedOn, when From names a call that an earlier attempt or
@@ -345,17 +343,15 @@ func (e *Engine) Query(ctx context.Context, q backend.RunQuery) (backend.RunPage
 // cancelChunk is how many runs one CancelMatching of the backend cancels.
 const cancelChunk = 500
 
-// CancelMatching cancels the runs that match q, up to q.Limit of them, or all
-// when it is 0, and returns how many it cancelled or asked to stop. Runs that are started
-// while it works are among them, so without a Limit it may go on as long as new ones come:
-// stop what starts them first (PauseSchedule for a schedule). Each one
-// ends as with Cancel, so it gives nothing back. Name the flow: a query for all failed runs
-// takes the undos that failed too (undo.FlowName), and those are never made again. It works in parts of 500, so when it returns an error,
-// the runs counted so far are cancelled and calling it again continues. Runs that
-// cannot be read stop no other: it cancels the rest, and returns the count and a
-// *backend.DamagedError that names them. It
-// returns ErrMisuse for a Limit below 0, and ErrUnsupported when the backend
-// cannot query (backend.CapQuery).
+// CancelMatching cancels the runs that match q, up to q.Limit of them, or all when it is 0, and
+// returns how many it cancelled or asked to stop. Runs that are started while it works are among
+// them, so without a Limit it may go on as long as new ones come: stop what starts them first
+// (PauseSchedule for a schedule). Each one ends as with Cancel, so it gives nothing back. Name the
+// flow: a query for all failed runs takes the undos that failed too (undo.FlowName), and those are
+// never made again. It works in parts of 500, so when it returns an error, the runs counted so far
+// are cancelled and calling it again continues. Runs that cannot be read stop no other: it cancels
+// the rest, and returns the count and a *backend.DamagedError that names them. It returns ErrMisuse
+// for a Limit below 0, and ErrUnsupported when the backend cannot query (backend.CapQuery).
 func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, error) {
 	if err := hostkit.HostCall(ctx, "CancelMatching"); err != nil {
 		return 0, err
@@ -447,14 +443,13 @@ func (e *Engine) Paused(ctx context.Context) ([]backend.PauseTarget, error) {
 	return p.Paused(ctx)
 }
 
-// Prune deletes up to n runs that are done or cancelled and ended before the
-// given time, with their histories, and returns how many. Most programs set
-// Retention instead, and the workers do it. A child stays while its parent
-// exists, unless the parent went on with ContinueAsNew and the generation that started
-// the child was deleted; the undo of a run (package undo) stays while that run exists. So
-// call it until it returns 0 to delete everything that may go. An n of
-// 0 or below deletes nothing and returns 0 at once. The key of a run started with
-// KeepKey stays until KeptKeys after the run's end. It returns
+// Prune deletes up to n runs that are done or cancelled and ended before the given time,
+// with their histories, and returns how many. Most programs set Retention instead, and
+// the workers do it. A child stays while its parent exists, unless the parent went on
+// with ContinueAsNew and the generation that started the child was deleted; the undo of a
+// run (package undo) stays while that run exists. So call it until it returns 0 to delete
+// everything that may go. An n of 0 or below deletes nothing and returns 0 at once. The
+// key of a run started with KeepKey stays until KeptKeys after the run's end. It returns
 // ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func (e *Engine) Prune(ctx context.Context, before time.Time, n int) (int, error) {
 	if err := hostkit.HostCall(ctx, "Prune"); err != nil {
@@ -533,18 +528,17 @@ func (e *Engine) Move(ctx context.Context, ref workflow.RunRef, version int) err
 	return nil
 }
 
-// MoveMatching moves up to n runs of one flow and version, each as Move does,
-// and returns how many. Call it until it returns 0, which may not come while new runs are
-// started on that version; an n of 0 or below moves none
-// and returns 0 at once. With MoveFilter.NoRecords it
-// moves only runs that fit every version: they never saved a call, and no worker has them.
-// A run that a worker has is left, so 0 says that none fits now. It returns
-// ErrMisuse for a version nobody serves, and for the version f names, where the
-// runs are already: they would match again after each call, and it would never
-// return 0. A *backend.DamagedError beside the number names the runs that cannot be
-// read: they stay where they are, and stop no other. With another error too, the runs
-// counted are moved, and calling it again continues. It returns ErrUnsupported when
-// the backend cannot do it (backend.CapMoveMatching).
+// MoveMatching moves up to n runs of one flow and version, each as Move does, and returns
+// how many. Call it until it returns 0, which may not come while new runs are started on
+// that version; an n of 0 or below moves none and returns 0 at once. With
+// MoveFilter.NoRecords it moves only runs that fit every version: they never saved a call,
+// and no worker has them. A run that a worker has is left, so 0 says that none fits now.
+// It returns ErrMisuse for a version nobody serves, and for the version f names, where the
+// runs are already: they would match again after each call, and it would never return 0. A
+// *backend.DamagedError beside the number names the runs that cannot be read: they stay
+// where they are, and stop no other. With another error too, the runs counted are moved,
+// and calling it again continues. It returns ErrUnsupported when the backend cannot do it
+// (backend.CapMoveMatching).
 func (e *Engine) MoveMatching(ctx context.Context, f backend.MoveFilter, version, n int) (int, error) {
 	if err := hostkit.HostCall(ctx, "MoveMatching"); err != nil {
 		return 0, err

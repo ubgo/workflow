@@ -46,8 +46,8 @@ const claimMax = 100
 
 // Claim implements backend.Backend. It records the node, finishes what writes that
 // died left behind, also when Max is 0, and then leases up to Max due runs, 100 at
-// most, until the database's now plus the lease. Two claims never
-// wait for each other. Changes are the runs of dead workers it ended.
+// most, until the database's now plus the lease. Two claims never wait for each
+// other. Changes are the runs of dead workers it ended.
 func (b *Backend) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	flows, err := b.serveAll(ctx, req)
 	if err != nil {

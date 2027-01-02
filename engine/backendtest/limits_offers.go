@@ -366,9 +366,9 @@ func limitsTwoFreed(t *testing.T, h Harness) {
 	}
 }
 
-// limitsMovedOffer: a worker claims a waiting run for the free slot, and
-// before its admission the run is moved to another version. The slot goes to the next waiting
-// run: no worker of the old version can take the moved run any more.
+// limitsMovedOffer: a worker claims a waiting run for the free slot, and before its admission
+// the run is moved to another version. The slot goes to the next waiting run: no worker of
+// the old version can take the moved run any more.
 func limitsMovedOffer(t *testing.T, h Harness) {
 	f := newFixture(t, h)
 	f.limiter()

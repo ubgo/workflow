@@ -22,9 +22,9 @@ var (
 // speaksOfUndo reports whether a text says that an undo began.
 func speaksOfUndo(text string) bool { return strings.Contains(text, "undo") }
 
-// holdUndoWords holds every text that names a charge of the run as standing,
-// to what Standings knows: where an undo of it began, the text has to say so, or a person who reads
-// it gives the charge back by hand once more. The same holds of a refund that nobody knows the end of
+// holdUndoWords holds every text that names a charge of the run as standing, to what Standings
+// knows: where an undo of it began, the text has to say so, or a person who reads it gives the
+// charge back by hand once more. The same holds of a refund that nobody knows the end of
 // (doubtwords.go).
 func (q Readers) holdUndoWords(h *history, s *said, read journal.ReadRun) (found []Contradiction) {
 	v := h.views[q.Run]

@@ -6,13 +6,12 @@
 //	err = store.Migrate(ctx) // once; or run store.Schema() in your pipeline
 //	rec, err := recorder.New(store)
 //
-// Its tables, under a prefix (WithPrefix, "recorder_" by default), are runs, calls and
-// labels (for label filters), and for WithArchiveTable archive, archive_calls and
-// archive_left (runs whose archived calls are still to be deleted from calls). Every write is
-// one transaction that reads the row under a lock, merges it with
-// recorder.MergeRun or recorder.MergeCall and writes it back, and starts again
-// after a failure and a short random pause, so two writers that both create
-// one run end with one row.
+// Its tables, under a prefix (WithPrefix, "recorder_" by default), are runs, calls and labels
+// (for label filters), and for WithArchiveTable archive, archive_calls and archive_left (runs
+// whose archived calls are still to be deleted from calls). Every write is one transaction
+// that reads the row under a lock, merges it with recorder.MergeRun or recorder.MergeCall and
+// writes it back, and starts again after a failure and a short random pause, so two writers
+// that both create one run end with one row.
 //
 // # What it promises
 //

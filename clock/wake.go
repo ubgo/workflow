@@ -19,10 +19,10 @@ const DefaultWakeCheck = 30 * time.Second
 // was created plus d, as a wall-clock instant) and fires once the
 // deadline has passed, so after a suspend it fires at most every late.
 //
-// It costs one wake per every per pending timer, so pick every to match
-// how late a fire may be after a resume (DefaultWakeCheck for a desktop
-// app). It wraps any Clock; Now is the inner clock's. The engine sees a lease that ran out
-// during a suspend without it, when it next looks.
+// It costs one wake per every per pending timer, so pick every to match how late a fire
+// may be after a resume (DefaultWakeCheck for a desktop app). It wraps any Clock; Now is
+// the inner clock's. The engine sees a lease that ran out during a suspend without it,
+// when it next looks.
 func WakeChecked(inner Clock, every time.Duration) Clock {
 	if every <= 0 {
 		every = DefaultWakeCheck

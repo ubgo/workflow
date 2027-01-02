@@ -326,11 +326,10 @@ func (b *Backend) renewed(x *sqlTx, now time.Time, flow, node string) (there boo
 	return n > 0, err
 }
 
-// renewedAt notes, after the commit, that a renewal wrote its node's time. A node
-// for which this process has not claimed yet is noted too, so it
-// writes no more often than renewalDue says. So is one whose row is not there, since
-// another worker forgot it (upsertNode), but as one that serves nothing: the next heartbeat
-// or claim then writes the row again.
+// renewedAt notes, after the commit, that a renewal wrote its node's time. A node for which
+// this process has not claimed yet is noted too, so it writes no more often than renewalDue
+// says. So is one whose row is not there, since another worker forgot it (upsertNode), but
+// as one that serves nothing: the next heartbeat or claim then writes the row again.
 func (b *Backend) renewedAt(flow, node string, there bool) {
 	if node == "" {
 		return

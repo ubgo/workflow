@@ -379,10 +379,10 @@ func TestAdmitNeedsARunningRun(t *testing.T) {
 	})
 }
 
-// TestClaimPassesOverARunWithABadRelative: a run whose dead
-// worker left a cancel asked ends at the next claim, and that end changes its
-// parent, whose row does not decode. The claim passes over the run and takes
-// the healthy one behind it, at once and at every later claim.
+// TestClaimPassesOverARunWithABadRelative: a run whose dead worker left a
+// cancel asked ends at the next claim, and that end changes its parent, whose
+// row does not decode. The claim passes over the run and takes the healthy one
+// behind it, at once and at every later claim.
 func TestClaimPassesOverARunWithABadRelative(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

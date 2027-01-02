@@ -308,12 +308,12 @@ type Standing struct {
 // back twice. So for a run that has stopped ask undo.Plan, whose PlannedEffect.Undone says it,
 // also when some call is not covered: Plan tells of the others beside its error.
 //
-// A compensation of a call covers what the last
-// attempt of its child did, in every generation, and what the last attempt of
-// each run that attempt called did, but never an effect that its own run gave back, or may
-// have. It is sure only in runs that ended before it was made. In one that worked on after
-// it, or whose worker was found dead after it, nobody knows what the compensation had
-// seen: the Word is UndoneUnknown, but for what is known to have begun after it.
+// A compensation of a call covers what the last attempt of its child did, in every
+// generation, and what the last attempt of each run that attempt called did, but never an
+// effect that its own run gave back, or may have. It is sure only in runs that ended
+// before it was made. In one that worked on after it, or whose worker was found dead after
+// it, nobody knows what the compensation had seen: the Word is UndoneUnknown, but for what
+// is known to have begun after it.
 //
 // What the last attempt could not give back itself, it knows, and its result or its error
 // may have told the caller, who then gave that back too: the Word is UndoneUnknown.
@@ -702,11 +702,11 @@ func joinWords(stands []Stand) {
 	}
 }
 
-// claimBelow is the claim on what call r of stretch s did, when above is the
-// claim on the run, which is at the path at: the run's own compensation of the
-// call, or else what the one above says of it. Behind the run's own compensation stands
-// the one above, when whoever made that may have been told of what this one left. child is the
-// run that is asked about, when the call started it; nil: all that the call did.
+// claimBelow is the claim on what call r of stretch s did, when above is the claim on the run,
+// which is at the path at: the run's own compensation of the call, or else what the one above
+// says of it. Behind the run's own compensation stands the one above, when whoever made that
+// may have been told of what this one left. child is the run that is asked about, when the
+// call started it; nil: all that the call did.
 func (v View) claimBelow(r Record, s Stretch, child *ChildLink, at string, above compensationClaim) compensationClaim {
 	last, sure := false, false
 	if above.made {

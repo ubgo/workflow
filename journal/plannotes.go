@@ -42,10 +42,10 @@ type PlannedCall struct {
 	Key    string // the call's key in the history, "charge#0"
 	Kind   Kind   // which call it is
 	Action string // what it calls or waits for (Record.Action)
-	// NewKey is the key the call has if its input is unchanged: what
-	// workflow.CallKey returns in it. With another input it has another key, and is
-	// made beside what it did before, if that stands. An action that is not Keyed, or a Run, need not
-	// send it: see NoKey. A Call's or Spawn's is its children's to show.
+	// NewKey is the key the call has if its input is unchanged: what workflow.CallKey returns in
+	// it. With another input it has another key, and is made beside what it did before, if that
+	// stands. An action that is not Keyed, or a Run, need not send it: see NoKey. A Call's or
+	// Spawn's is its children's to show.
 	NewKey string
 	// RaisesKey says that NewKey is not the key the call had last, so the other side
 	// takes it for a new request. It is set for a Do that was refused with a definite no

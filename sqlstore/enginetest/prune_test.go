@@ -14,9 +14,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestPruneForgetsKeptKeysAfterTheWindow: a pruned run's kept key names it
-// for the kept-keys window only; after that Prune deletes
-// its row and the key starts a new run (once, the rows of kept keys were kept for ever).
+// TestPruneForgetsKeptKeysAfterTheWindow: a pruned run's kept key names it for the
+// kept-keys window only; after that Prune deletes its row and the key starts a new run
+// (once, the rows of kept keys were kept for ever).
 func TestPruneForgetsKeptKeysAfterTheWindow(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -134,10 +134,10 @@ func TestPruneKeepsARunWithNoEndTime(t *testing.T) {
 	})
 }
 
-// TestPruneKeepsAChildUntilItsParentMayGo: children
-// that ended before the cut-off stay while their parent ended at or after it,
-// however often Prune runs, and go once the cut-off passes the parent's end.
-// Beside them a run with no parent is taken at once and counted once.
+// TestPruneKeepsAChildUntilItsParentMayGo: children that ended before the
+// cut-off stay while their parent ended at or after it, however often Prune
+// runs, and go once the cut-off passes the parent's end. Beside them a run with
+// no parent is taken at once and counted once.
 func TestPruneKeepsAChildUntilItsParentMayGo(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -192,11 +192,10 @@ func TestPruneCountsEachRunOnce(t *testing.T) {
 	})
 }
 
-// TestPruneGoesFromTheRoot: in a family of three
-// generations, where the grandchild ended first and the root last, prunes of
-// one run at a time take the root, then its child, then the grandchild. The
-// marks of all are made and answered in whatever step reads them, so none is
-// left behind.
+// TestPruneGoesFromTheRoot: in a family of three generations, where the
+// grandchild ended first and the root last, prunes of one run at a time take
+// the root, then its child, then the grandchild. The marks of all are made and
+// answered in whatever step reads them, so none is left behind.
 func TestPruneGoesFromTheRoot(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newPruneRig(t, e)
@@ -221,10 +220,10 @@ func TestPruneGoesFromTheRoot(t *testing.T) {
 	})
 }
 
-// TestMadeKeyOutlivesItsMaker: the kept key of a run
-// that another run made is not forgotten while its maker exists, nor until the
-// maker's end is before KeysBefore, whichever of the two is pruned first and
-// though the maker was pruned before the key's run ended.
+// TestMadeKeyOutlivesItsMaker: the kept key of a run that another run made is
+// not forgotten while its maker exists, nor until the maker's end is before
+// KeysBefore, whichever of the two is pruned first and though the maker was
+// pruned before the key's run ended.
 func TestMadeKeyOutlivesItsMaker(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		for _, makerFirst := range []bool{false, true} {
@@ -285,11 +284,11 @@ var pwParent = workflow.Define("pw-parent", func(ctx workflow.Ctx, i int) (int, 
 	return i, workflow.Sleep(ctx, "long", time.Hour) // stays live
 })
 
-// TestPruneMarksChildrenOfLiveParentsOnce: a final child whose parent is
-// live is not pruned, and Prune marks it so its scan never reads it again;
-// when the parent ends, the child is pruned with it:
-// otherwise every prune reads every such child again. With
-// WFTEST_MEASURE set, a prune beside 100,000 marked children is timed.
+// TestPruneMarksChildrenOfLiveParentsOnce: a final child whose parent is live
+// is not pruned, and Prune marks it so its scan never reads it again; when the
+// parent ends, the child is pruned with it: otherwise every prune reads every
+// such child again. With WFTEST_MEASURE set, a prune beside 100,000 marked
+// children is timed.
 func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -357,12 +356,12 @@ func TestPruneMarksChildrenOfLiveParentsOnce(t *testing.T) {
 	})
 }
 
-// TestPruneBesideManyChildrenMakesProgress: the first prune
-// beside thousands of ended children of a live parent takes the one run it
-// may, and marks the children in short transactions of a bounded size, so a
-// call that is cut off keeps what it marked and the parent's row is never
-// held for long. The parent goes first, and a prune cut off right after it is
-// finished by the next, which takes the children.
+// TestPruneBesideManyChildrenMakesProgress: the first prune beside thousands of
+// ended children of a live parent takes the one run it may, and marks the
+// children in short transactions of a bounded size, so a call that is cut off
+// keeps what it marked and the parent's row is never held for long. The parent
+// goes first, and a prune cut off right after it is finished by the next, which
+// takes the children.
 func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		const n = 2600
@@ -420,10 +419,10 @@ func TestPruneBesideManyChildrenMakesProgress(t *testing.T) {
 	})
 }
 
-// TestPruneOfAnOldKeyIsBounded: a key that named thousands of
-// ended runs costs a prune of them, and a Get by the key, no more than runs
-// with no such history. On Postgres the rows read say so. When the prune takes the
-// latest run of the key, the others lose the key, and are read for that once.
+// TestPruneOfAnOldKeyIsBounded: a key that named thousands of ended runs costs a
+// prune of them, and a Get by the key, no more than runs with no such history. On
+// Postgres the rows read say so. When the prune takes the latest run of the key,
+// the others lose the key, and are read for that once.
 func TestPruneOfAnOldKeyIsBounded(t *testing.T) {
 	const old = 20000
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {

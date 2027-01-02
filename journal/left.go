@@ -19,11 +19,11 @@ type remains struct {
 	more  int
 }
 
-// left is what of the run and of the runs below it stands or may and was not given
-// back. A compensation is none of it, nor is a call whose child left nothing. It is what
-// Standings yields without the word UndoneDone and without what a later attempt speaks for
-// (Stand.Reached). It is read from the run alone: each child told
-// at its end what Standings would find in it. What nobody told of counts as left.
+// left is what of the run and of the runs below it stands or may and was not given back. A
+// compensation is none of it, nor is a call whose child left nothing. It is what Standings
+// yields without the word UndoneDone and without what a later attempt speaks for
+// (Stand.Reached). It is read from the run alone: each child told at its end what
+// Standings would find in it. What nobody told of counts as left.
 func (v View) left(stands []Stand) []remains { return v.leftUnder(stands, compensationClaim{}) }
 
 // untold is what of it would still be left after the caller gave back, for sure, the call
@@ -251,9 +251,8 @@ func (v View) namesIn(x remains) (out []leftName) {
 
 // namesOf name the first few things, and count the others, those too that a child left and
 // did not name. Two attempts may have left the same runs under one name, as a Spawn that was
-// made again does: that is said once, and what the second one did
-// not name is not counted. So there are at least so many more. Two calls with an effect of
-// their own are two things.
+// made again does: that is said once, and what the second one did not name is not counted.
+// So there are at least so many more. Two calls with an effect of their own are two things.
 func (v View) namesOf(left []remains) (names []string, more int) {
 	said, things := map[string]bool{}, 0
 	for _, x := range left {

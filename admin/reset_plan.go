@@ -93,9 +93,9 @@ type PlannedCall struct {
 	Ended     time.Time      `json:"ended,omitzero"`      // when it finished
 }
 
-// PlanReset says what a reset would do and changes nothing. Give its Mark
-// to Reset in req.Seen, and the reset is refused when anything the plan shows has changed
-// since, in the run or in a child.
+// PlanReset says what a reset would do and changes nothing. Give its Mark to Reset in
+// req.Seen, and the reset is refused when anything the plan shows has changed since, in
+// the run or in a child.
 func (a *Admin) PlanReset(ctx context.Context, id workflow.RunID, req journal.ResetRequest) (ResetPlan, error) {
 	if err := a.need(OpPlanReset); err != nil {
 		return ResetPlan{}, err

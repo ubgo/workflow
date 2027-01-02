@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-// TestStoredTimesComeFromTheTransaction reads the package's code and fails
-// on any source of a time other than the transaction's database time
-// (sqlTx.now): the process's clock (time.Now), the store's
-// estimate of the database's clock (clock.now, clock.latest, clock.dueBy),
-// an injected clock read outside clock.go, or the database's time read past
-// sqlTx.now (txNow). Each place allowed below says why it stores no time.
+// TestStoredTimesComeFromTheTransaction reads the package's code and fails on
+// any source of a time other than the transaction's database time (sqlTx.now):
+// the process's clock (time.Now), the store's estimate of the database's clock
+// (clock.now, clock.latest, clock.dueBy), an injected clock read outside
+// clock.go, or the database's time read past sqlTx.now (txNow). Each place
+// allowed below says why it stores no time.
 func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 	allowed := map[string]string{
 		"Open":         "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",

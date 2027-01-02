@@ -18,10 +18,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// Fifty workers claim one queue of runs, each under two
-// limits, 5 per tenant and 20 per shared key. The tenant's is
-// ReleaseWhileWaiting, the shared one is the default. A third of the runs back
-// off once.
+// Fifty workers claim one queue of runs, each under two limits, 5 per tenant
+// and 20 per shared key. The tenant's is ReleaseWhileWaiting, the shared one is
+// the default. A third of the runs back off once.
 const (
 	fiftyWorkers = 50
 	tenantCap    = 5

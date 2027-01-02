@@ -208,10 +208,10 @@ func TestBothForms(t *testing.T) {
 	}
 }
 
-// TestBothFormsText: with WithErrorText and no code, the fingerprint hashes
-// the whole message without its call keys, so what
-// the engine hands its Observer and the RunError Result returns, call keys
-// wrapped inside the flow's own text included, are one issue.
+// TestBothFormsText: with WithErrorText and no code, the fingerprint hashes the
+// whole message without its call keys, so what the engine hands its Observer
+// and the RunError Result returns, call keys wrapped inside the flow's own text
+// included, are one issue.
 func TestBothFormsText(t *testing.T) {
 	codes := workflow.NewErrorCodes()
 	for _, fl := range []workflow.Flow[card, string]{job, wrappedPlain} {

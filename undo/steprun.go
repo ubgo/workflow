@@ -21,13 +21,13 @@ type stepInput struct {
 	Effect string         `json:"effect"`
 }
 
-// undoEffect undoes one effect as a run of its own, named from the effect
-// alone: a run already done returns its saved result and undoes nothing
-// again, whichever Run call or options reach it. One that stopped in any other way after its
-// call was done undid the effect too, and is left as it is. Any other that failed is reset
-// from its call, which a keyed Do runs again under the same key. Two Run
-// calls at once may both reset one failed undo run, so its Undo may run
-// twice under one CallKey: an Undoer must be idempotent by that key.
+// undoEffect undoes one effect as a run of its own, named from the effect alone: a run
+// already done returns its saved result and undoes nothing again, whichever Run call or
+// options reach it. One that stopped in any other way after its call was done undid the
+// effect too, and is left as it is. Any other that failed is reset from its call, which a
+// keyed Do runs again under the same key. Two Run calls at once may both reset one failed
+// undo run, so its Undo may run twice under one CallKey: an Undoer must be idempotent by
+// that key.
 func undoEffect(ctx context.Context, store journal.InlineStore, action Action, e effect) error {
 	in := stepInput{Action: e.Action, Run: e.Run, Effect: e.ID}
 	fl := workflow.Define(FlowName, func(ctx workflow.Ctx, in stepInput) (bool, error) {

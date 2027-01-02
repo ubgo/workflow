@@ -391,12 +391,12 @@ func repliedBeforeReset(v journal.View, want string) bool {
 	return false
 }
 
-// Reply answers a request inside the flow: the result of fn is saved, and is the reply
-// Ask returns. It is a workflow.Run: a worker that dies in fn, or a reset that goes back
-// over it, makes fn run again, so an effect belongs in a Do of its own. It takes no options:
-// the [workflow.Retry] given to the flow's Define holds for it, and without one the first
-// error of fn is the reply. It must be called
-// in the run that was asked: Ask reads that run's records, never a child's.
+// Reply answers a request inside the flow: the result of fn is saved, and is the reply Ask
+// returns. It is a workflow.Run: a worker that dies in fn, or a reset that goes back over
+// it, makes fn run again, so an effect belongs in a Do of its own. It takes no options: the
+// [workflow.Retry] given to the flow's Define holds for it, and without one the first error
+// of fn is the reply. It must be called in the run that was asked: Ask reads that run's
+// records, never a child's.
 func Reply[Q, A any](ctx workflow.Ctx, r Request[Q], fn func(context.Context, Q) (A, error)) (A, error) {
 	return workflow.Run(ctx, replyID(r.ID), func(c context.Context) (A, error) { return fn(c, r.Body) })
 }

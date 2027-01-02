@@ -205,11 +205,11 @@ var errDrained = errors.New("engine: the worker drained")
 // a while. It also waits until the backend's Notifier has returned, and gives
 // both up after about five seconds.
 //
-// Call it at a deploy, with a ctx that ends a little before the platform
-// kills the process. When ctx ends first, the passes still running are stopped,
-// their runs are given back for another worker with no try counted, and Drain
-// returns the error of ctx. To stop is to end the ctx of each call and wait until the call
-// returns: an action that ignores its ctx holds Drain up for as long as it works.
+// Call it at a deploy, with a ctx that ends a little before the platform kills the
+// process. When ctx ends first, the passes still running are stopped, their runs are given
+// back for another worker with no try counted, and Drain returns the error of ctx. To stop
+// is to end the ctx of each call and wait until the call returns: an action that ignores
+// its ctx holds Drain up for as long as it works.
 //
 // It may be called again, and on a worker that does not run: before Start, after a
 // Start that was refused, or after the end. It then waits for nothing. A Start that
@@ -229,10 +229,10 @@ func (w *Worker) Drain(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// waitPasses returns once no pass runs, no claim is in flight and no schedule
-// fires, or when ctx ends. It reads the counts under the lock rather than waiting on passes: a
-// claim in flight may still add to passes, and a WaitGroup must not gain a
-// pass from zero while someone waits on it.
+// waitPasses returns once no pass runs, no claim is in flight and no schedule fires, or when
+// ctx ends. It reads the counts under the lock rather than waiting on passes: a claim in
+// flight may still add to passes, and a WaitGroup must not gain a pass from zero while someone
+// waits on it.
 func (w *Worker) waitPasses(ctx context.Context) {
 	for {
 		w.mu.Lock()

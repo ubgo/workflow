@@ -817,8 +817,8 @@ const someStories = 2000
 const storiesOnSQL = 15
 
 // Whoever charged, whatever came after it and whoever gave it back: undo never gives back
-// what was given back, and names what it does not give back.
-// A share (WF_PART) plays the tables, or the pieces of them, of its own.
+// what was given back, and names what it does not give back. A share (WF_PART) plays the
+// tables, or the pieces of them, of its own.
 func TestMoneyIsGivenBackOnce(t *testing.T) {
 	share, err := shares.Env()
 	if err != nil {

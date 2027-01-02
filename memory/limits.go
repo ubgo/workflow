@@ -228,12 +228,11 @@ func (b *Backend) Holders(_ context.Context, key string, n int) ([]backend.RunRo
 	return out, total, nil
 }
 
-// skipWhenFull refuses a new run, in Create's write, when a SkipWhenFull
-// key it names is full: its queued, running and holding runs fill the cap that
-// SetLimit or a MaxOf stored, else the start's own LimitBy maximum. An answer of
-// MaxOf refuses no start of a key without such runs: only an admission asks again.
-// Starts racing for one free slot make one run. Its error is the one of this package the journal has no name
-// for: every other comes from journal.
+// skipWhenFull refuses a new run, in Create's write, when a SkipWhenFull key it names is full: its
+// queued, running and holding runs fill the cap that SetLimit or a MaxOf stored, else the start's
+// own LimitBy maximum. An answer of MaxOf refuses no start of a key without such runs: only an
+// admission asks again. Starts racing for one free slot make one run. Its error is the one of this
+// package the journal has no name for: every other comes from journal.
 func (b *Backend) skipWhenFull(keys []journal.LimitKey) error {
 	for _, k := range keys {
 		if !k.SkipWhenFull {

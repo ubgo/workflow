@@ -7,12 +7,11 @@ import (
 	"sync"
 )
 
-// MemoryJournal keeps runs in this process: the store of a RunInline that was
-// given none. A second pass of RunInline of a running run is refused while
-// the first lives; any other Begin of it takes it over,
-// as another worker does after a lease ran out: the first holder's writes are
-// refused. It keeps what JSON makes of a record, as the stores on disk do, so a test
-// with it reads what production reads.
+// MemoryJournal keeps runs in this process: the store of a RunInline that was given
+// none. A second pass of RunInline of a running run is refused while the first
+// lives; any other Begin of it takes it over, as another worker does after a lease
+// ran out: the first holder's writes are refused. It keeps what JSON makes of a
+// record, as the stores on disk do, so a test with it reads what production reads.
 type MemoryJournal struct{ *Store }
 
 // NewMemoryJournal returns an empty in-memory journal.

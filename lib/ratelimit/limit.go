@@ -79,13 +79,13 @@ func (l *Limit) TryTake(ctx context.Context, key string, cost float64) (time.Dur
 	return l.store.Take(ctx, key, l.spec, cost, l.clock.Now())
 }
 
-// TakeOrSnooze reserves cost in key's bucket and returns nil, or, when it
-// has no room, workflow.Snooze for as long as it needs: an action returns
-// it as it is, and the call tries again then without spending a try. A call is put off at
-// most 100 times (workflow.Snooze), and one that comes back may find the room taken by
-// another. So where many calls wait for a small bucket, use Take, and give the call a Retry
-// with an Until, an Initial and no Attempts. All that find no room are told the same time, and
-// most ask in vain again: give their flow a LimitBy of a few, so that only those ask.
+// TakeOrSnooze reserves cost in key's bucket and returns nil, or, when it has no room,
+// workflow.Snooze for as long as it needs: an action returns it as it is, and the call tries
+// again then without spending a try. A call is put off at most 100 times (workflow.Snooze),
+// and one that comes back may find the room taken by another. So where many calls wait for a
+// small bucket, use Take, and give the call a Retry with an Until, an Initial and no Attempts.
+// All that find no room are told the same time, and most ask in vain again: give their flow a
+// LimitBy of a few, so that only those ask.
 func (l *Limit) TakeOrSnooze(ctx context.Context, key string, cost float64) error {
 	wait, err := l.TryTake(ctx, key, cost)
 	if err != nil {

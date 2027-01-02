@@ -457,20 +457,19 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // that has to know what the flow did asks with update.Ask, which returns the
 // flow's reply.
 //
-// A signal is kept for the next wait of its name, whatever that wait asks about. So when
-// a page shows a person one question, and the run may ask another under the same name
-// before the answer comes, put what was asked into the value, such as the number of the
-// bill, and have the flow wait again when it is another, as ExampleSend_lateAnswer does.
-// A reset does the same: it offers the answers that waits took to the waits that are made
-// again, unless journal.ResetRequest.DropSignals is set.
-// Each wait counts its Timeout anew: for one end for all of them see ExampleTimeout_untilADate.
+// A signal is kept for the next wait of its name, whatever that wait asks about. So when a page
+// shows a person one question, and the run may ask another under the same name before the
+// answer comes, put what was asked into the value, such as the number of the bill, and have the
+// flow wait again when it is another, as ExampleSend_lateAnswer does. A reset does the same: it
+// offers the answers that waits took to the waits that are made again, unless
+// journal.ResetRequest.DropSignals is set. Each wait counts its Timeout anew: for one end for
+// all of them see ExampleTimeout_untilADate.
 //
 // A run that ended refuses the signal with ErrRunEnded, unless it has one with the
-// same DeliveryID already. To address a run by key, start
-// it with KeepKey: without it the send is refused with ErrMisuse, since a key
-// that is freed may already name a later run. Keep it at every start of the
-// flow: a start that does not, or a later one that does, still leaves the key to
-// name another run.
+// same DeliveryID already. To address a run by key, start it with KeepKey: without
+// it the send is refused with ErrMisuse, since a key that is freed may already
+// name a later run. Keep it at every start of the flow: a start that does not, or
+// a later one that does, still leaves the key to name another run.
 //
 // A Send made inside a call with no DeliveryID gets one made from the call, the run as to
 // names it, and the payload. So a call that runs again sends it once to each run, in

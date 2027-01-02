@@ -15,10 +15,9 @@ import (
 )
 
 // TestOperatorLeaseEndFreesTheKey: an operator that takes a done run for a
-// reset and dies holds the run's key only for its lease. A
-// start of the key after the lease ends creates a new run, and the late
-// operator's reset and give-back are refused with ErrLeaseLost and change
-// nothing.
+// reset and dies holds the run's key only for its lease. A start of the key
+// after the lease ends creates a new run, and the late operator's reset and
+// give-back are refused with ErrLeaseLost and change nothing.
 func TestOperatorLeaseEndFreesTheKey(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
@@ -137,9 +136,9 @@ func TestOperatorHoldsAWaitingRun(t *testing.T) {
 	})
 }
 
-// TestMoveMatchingLeavesOthersAlone: a move of the runs that
-// saved no call neither moves nor waits for one that did (on Postgres another
-// client holds its row).
+// TestMoveMatchingLeavesOthersAlone: a move of the runs that saved no call
+// neither moves nor waits for one that did (on Postgres another client holds
+// its row).
 func TestMoveMatchingLeavesOthersAlone(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		r := newWakeRig(t, e)

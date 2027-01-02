@@ -80,14 +80,13 @@ type Querier interface {
 	// Query returns one page of the runs that match q. When it cannot read some of
 	// them it returns the others, with their Next, and a *DamagedError.
 	Query(ctx context.Context, q RunQuery) (RunPage, error)
-	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does.
-	// A run is judged by all of q at the moment of its cancel, with nothing between:
-	// one that was resumed or reset since it was found stays. It returns
-	// how many it cancelled or asked to stop, and their changes. A run
-	// that has ended, or that was asked already, does not count, so 0 means that
-	// nothing is left to cancel. With a Limit below 0 it cancels none and returns 0.
-	// A run it cannot read, or that has such a parent or child, stays as it is and
-	// stops no other: the count and the changes then come with a *DamagedError. Any other
+	// CancelMatching cancels up to q.Limit runs that match q, each as Cancel does. A run is
+	// judged by all of q at the moment of its cancel, with nothing between: one that was
+	// resumed or reset since it was found stays. It returns how many it cancelled or asked to
+	// stop, and their changes. A run that has ended, or that was asked already, does not
+	// count, so 0 means that nothing is left to cancel. With a Limit below 0 it cancels none
+	// and returns 0. A run it cannot read, or that has such a parent or child, stays as it is
+	// and stops no other: the count and the changes then come with a *DamagedError. Any other
 	// error comes with those of the runs it cancelled before it. It then names no run that it
 	// could not read: the next call does.
 	CancelMatching(ctx context.Context, q RunQuery) (int, []journal.Change, error)
@@ -95,19 +94,17 @@ type Querier interface {
 
 // Pruner is the interface of CapPrune: deleting old runs.
 type Pruner interface {
-	// Prune deletes up to req.N done or cancelled runs that ended before
-	// req.Before, with all that was saved for them, and returns how many. A run
-	// without an end time stays. A child stays while the run of its parent exists,
-	// however old it is, since a reset of the parent may ask for it again. But when
-	// the generation or attempt that started the child was deleted from the parent's
-	// history, nothing asks for it any more, and it goes by its own age. The undo of a
-	// run (NewRun.UndoOf) stays while that run exists, for it is the only note that
-	// something was given back. A run on which an undo began after its end
-	// (journal.BeginRequest.Undone) is as old as the last one (journal.RunState.AgesFrom), so
-	// that a second undo finds what the first left. So a call may delete a run and return less than N while
-	// those that stayed with it are left for the next call. A run that an operator holds
-	// (AcquireForOperator) stays until the lease is over: the reset that follows must
-	// find it.
+	// Prune deletes up to req.N done or cancelled runs that ended before req.Before, with all that
+	// was saved for them, and returns how many. A run without an end time stays. A child stays
+	// while the run of its parent exists, however old it is, since a reset of the parent may ask
+	// for it again. But when the generation or attempt that started the child was deleted from the
+	// parent's history, nothing asks for it any more, and it goes by its own age. The undo of a run
+	// (NewRun.UndoOf) stays while that run exists, for it is the only note that something was given
+	// back. A run on which an undo began after its end (journal.BeginRequest.Undone) is as old as
+	// the last one (journal.RunState.AgesFrom), so that a second undo finds what the first left. So
+	// a call may delete a run and return less than N while those that stayed with it are left for
+	// the next call. A run that an operator holds (AcquireForOperator) stays until the lease is
+	// over: the reset that follows must find it.
 	//
 	// With the last run that names a limit key goes the cap that code declared for the
 	// key; one that SetLimit or a MaxOf answer stored stays.

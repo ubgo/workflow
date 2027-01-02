@@ -17,9 +17,9 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// A worker's wall clock goes back by an hour
-// in the middle of a run. Its monotonic clock goes on, as on a real machine,
-// so its renewals and its self-fence come when they should.
+// A worker's wall clock goes back by an hour in the middle of a run. Its
+// monotonic clock goes on, as on a real machine, so its renewals and its
+// self-fence come when they should.
 
 // steppedClock is a machine's clock whose wall time can be set back. Its
 // timers are real.

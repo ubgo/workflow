@@ -17,8 +17,8 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// historySizes are the records and the bytes of an output that
-// a long history is measured at.
+// historySizes are the records and the bytes of an output that a long history
+// is measured at.
 var historySizes = struct{ records, output []int }{[]int{1000, 2000, 10000, 20000}, []int{200, 2048}}
 
 // TestMeasureLongHistory measures what a run costs as its history grows: a

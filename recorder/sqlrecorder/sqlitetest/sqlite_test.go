@@ -355,8 +355,7 @@ func TestLongestKeys(t *testing.T) {
 }
 
 // An id the engine makes that is past KeyLimit, or is not UTF-8 text, is
-// refused; free text
-// with a NUL byte or invalid UTF-8 is stored cleaned.
+// refused; free text with a NUL byte or invalid UTF-8 is stored cleaned.
 func TestKeysRefusedTextCleaned(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

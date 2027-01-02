@@ -12,13 +12,13 @@ import (
 )
 
 // The lock order. A write that makes a run, or makes a stopped one live again, first
-// takes the pause locks of its flow and its queue (pauses.go), before it locks a row:
-// a pause holds such a lock while it writes its own row. A write that finds out late that
+// takes the pause locks of its flow and its queue (pauses.go), before it locks a row: a
+// pause holds such a lock while it writes its own row. A write that finds out late that
 // it makes another run live, a parent that had stopped for its child, asks for the locks
-// without a wait, and runs again with them first when it does not get them (pausedFor).
-// A pause marks the runs it covers after that, and needs no order: it waits for a run
-// only while it holds no other.
-// Then a write that touches several runs of one tree locks them from the bottom up:
+// without a wait, and runs again with them first when it does not get them (pausedFor). A
+// pause marks the runs it covers after that, and needs no order: it waits for a run only
+// while it holds no other. Then a write that touches several runs of one tree locks them
+// from the bottom up:
 //
 //  1. a run's live descendants, the deepest first and by id within a depth;
 //  2. the run's group rows: the parts by group and part, then the groups;

@@ -12,11 +12,10 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestBucketsObserveKeepsPendingReservations: a reading of the upstream's
-// level never frees a slot already promised. Capacity 40, leak 2/s, 50 reservations: the last ten
-// are due at 0.5s .. 5s. A reading of 1 then must not let the 51st jump the
-// queue: it is due at 5.5s, after them. Nor does it once the queue is below
-// capacity: only the leak lowers a level.
+// TestBucketsObserveKeepsPendingReservations: a reading of the upstream's level never frees a
+// slot already promised. Capacity 40, leak 2/s, 50 reservations: the last ten are due at 0.5s ..
+// 5s. A reading of 1 then must not let the 51st jump the queue: it is due at 5.5s, after them.
+// Nor does it once the queue is below capacity: only the leak lowers a level.
 func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := context.Background()
@@ -59,13 +58,13 @@ func TestBucketsObserveKeepsPendingReservations(t *testing.T) {
 	})
 }
 
-// TestBucketsObserveRacesReserve: one caller reserves 41 slots of a bucket
-// of 40 by one fixed clock, so the 41st is promised at 0.5s; then readings of
-// 0 from another connection, as fast as they go, race 39 more reservations. A few of
-// those wait for the next reading, so there are readings among them on any machine.
-// Each reading and each reservation is one locked write on the leaked
-// level, so no reading lowers a level: the waits rise by
-// exactly 0.5s each, with no slot handed out twice and none skipped.
+// TestBucketsObserveRacesReserve: one caller reserves 41 slots of a bucket of 40 by
+// one fixed clock, so the 41st is promised at 0.5s; then readings of 0 from another
+// connection, as fast as they go, race 39 more reservations. A few of those wait for
+// the next reading, so there are readings among them on any machine. Each reading
+// and each reservation is one locked write on the leaked level, so no reading lowers
+// a level: the waits rise by exactly 0.5s each, with no slot handed out twice and
+// none skipped.
 func TestBucketsObserveRacesReserve(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		ctx := limited(t, time.Minute)

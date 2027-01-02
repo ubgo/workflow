@@ -15,9 +15,8 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// Worker A loses the database, worker B does not. A
-// stops its pass by itself, by its own monotonic clock, before the database
-// lets B take the run over.
+// Worker A loses the database, worker B does not. A stops its pass by itself,
+// by its own monotonic clock, before the database lets B take the run over.
 
 const (
 	// linkLease is the shortest lease whose margin is the full five seconds:

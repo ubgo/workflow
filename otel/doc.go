@@ -25,27 +25,26 @@
 //
 // # Spans
 //
-// The Observer makes one span per pass of a run, from the run's status
-// events: it opens on the pass's running notice and ends, on time, on the one
-// notice that ends that pass (Observed.Left). Spans are kept by pass id
-// (Observed.Pass), so two passes of one run that overlap in one process (a
-// pass whose lease was lost runs on while another claims the run) are two
-// spans, each ended by its own notice. The span is named by
-// RunSpanName ("workflow.flow <flow>") unless WithRunSpanName sets it, and
-// carries workflow.run, workflow.flow, workflow.flow.version,
-// workflow.run.generation, workflow.run.attempt and, when it ends,
-// workflow.run.left (settled, gave back, stopped, lease lost, settle failed)
-// and, for a settled pass, workflow.run.status. workflow.run.status is what the
-// store wrote, which a cancel meanwhile may have made another than the pass
-// asked for. A status a pass shows without ending (continued, for
-// ContinueAsNew) is a workflow.run.status event on its span. A notice no pass
-// sent (a run created, an operator's call, a change another run's write made,
-// such as a child cancelled with its parent) has no pass id: it is counted
-// and touches no span. A failed or
-// changed run's span records the run's error and sets the span's status to
-// Error, with workflow.error.call (the failed call's key, when a call ended
-// the run) and workflow.error.code (the saved codes), read from the notice's
-// fields; a cancelled run's span is not an error.
+// The Observer makes one span per pass of a run, from the run's status events:
+// it opens on the pass's running notice and ends, on time, on the one notice
+// that ends that pass (Observed.Left). Spans are kept by pass id
+// (Observed.Pass), so two passes of one run that overlap in one process (a pass
+// whose lease was lost runs on while another claims the run) are two spans,
+// each ended by its own notice. The span is named by RunSpanName
+// ("workflow.flow <flow>") unless WithRunSpanName sets it, and carries
+// workflow.run, workflow.flow, workflow.flow.version, workflow.run.generation,
+// workflow.run.attempt and, when it ends, workflow.run.left (settled, gave
+// back, stopped, lease lost, settle failed) and, for a settled pass,
+// workflow.run.status. workflow.run.status is what the store wrote, which a
+// cancel meanwhile may have made another than the pass asked for. A status a
+// pass shows without ending (continued, for ContinueAsNew) is a
+// workflow.run.status event on its span. A notice no pass sent (a run created,
+// an operator's call, a change another run's write made, such as a child
+// cancelled with its parent) has no pass id: it is counted and touches no span.
+// A failed or changed run's span records the run's error and sets the span's
+// status to Error, with workflow.error.call (the failed call's key, when a call
+// ended the run) and workflow.error.code (the saved codes), read from the
+// notice's fields; a cancelled run's span is not an error.
 //
 // One trace per pass, a stated limit: each pass of a run is the root of its
 // own trace, since passes may run in different processes and a span cannot

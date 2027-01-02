@@ -367,13 +367,12 @@ func (c *crew) endCall() {
 	c.inflight.Add(-1)
 }
 
-// waitParked waits for the branches of a body that parked. A branch may be
-// blocked on the body through plain Go, and then never ends in this pass; so
-// once no call and no host code has run for the grace, the branches left are abandoned. Their
-// finished calls are saved, and the next pass runs them again over those; ending.comesBack
-// says when that is. The pass
-// closes in the same hold of p.mu in which it sees that no call runs, so a branch
-// that wakes in that instant begins none beside the next pass.
+// waitParked waits for the branches of a body that parked. A branch may be blocked on the
+// body through plain Go, and then never ends in this pass; so once no call and no host code
+// has run for the grace, the branches left are abandoned. Their finished calls are saved, and
+// the next pass runs them again over those; ending.comesBack says when that is. The pass
+// closes in the same hold of p.mu in which it sees that no call runs, so a branch that wakes
+// in that instant begins none beside the next pass.
 func (c *crew) waitParked(settled <-chan struct{}) {
 	p := c.p
 	tick := time.NewTicker(max(p.grace/50, time.Millisecond))

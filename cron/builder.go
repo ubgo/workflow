@@ -239,10 +239,9 @@ func (b Builder) Weekdays() Builder { return b.withDow("Weekdays()", "1-5") }
 func (b Builder) Weekends() Builder { return b.withDow("Weekends()", "0,6") }
 
 // Days limits the frequency to the given weekdays. On Weekly it picks the day the week fires on.
-// It is refused on a frequency that also fixes the day of the month
-// (Monthly, Quarterly, Yearly and their On forms): cron fires when EITHER
-// day field matches there (the Vixie rule), so Monthly().Days(Monday)
-// would fire on the 1st and on every Monday, not on Mondays that are the
+// It is refused on a frequency that also fixes the day of the month (Monthly, Quarterly, Yearly
+// and their On forms): cron fires when EITHER day field matches there (the Vixie rule), so
+// Monthly().Days(Monday) would fire on the 1st and on every Monday, not on Mondays that are the
 // 1st.
 func (b Builder) Days(days ...time.Weekday) Builder {
 	if len(days) == 0 {

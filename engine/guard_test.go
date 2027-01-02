@@ -13,10 +13,10 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
-// The engine's rule for calls into code it does not own: a
-// Backend method that fails, panics or hangs on its first call, or a settle
-// sent twice, changes no run's outcome, runs no saved effect twice and
-// leaves the worker alive for the next run.
+// The engine's rule for calls into code it does not own: a Backend method that
+// fails, panics or hangs on its first call, or a settle sent twice, changes no
+// run's outcome, runs no saved effect twice and leaves the worker alive for the
+// next run.
 func TestBackendMisbehaves(t *testing.T) {
 	rows := []struct {
 		method string
@@ -206,9 +206,9 @@ func scheduleMisbehaves(t *testing.T, method string, how misbehaviour) {
 	}
 }
 
-// The backend calls a pass makes to start, signal and stop children follow
-// the same rule: one that fails, panics or hangs gives the
-// parent back, the parent ends as it would have, and each child runs once.
+// The backend calls a pass makes to start, signal and stop children follow the
+// same rule: one that fails, panics or hangs gives the parent back, the parent
+// ends as it would have, and each child runs once.
 func TestChildCallsMisbehave(t *testing.T) {
 	for _, method := range []string{"Create", "Deliver", "Cancel"} {
 		for _, how := range []misbehaviour{fails, panics, hangs} {

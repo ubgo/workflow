@@ -90,8 +90,8 @@ func parentAndKid(t *testing.T, r *rig) (parent, kid workflow.RunID) {
 // TestWritesOfManyRunsLockTheDeepestFirst (Postgres): a write over many runs locks a
 // child before its parent, as the end of the child does. Here another transaction holds
 // the child's row. While the write waits for it, it must not have the parent's row, or
-// the two could wait for each other. The parent has the lower id.
-// A pause comes to the child's row in no order, and holds no other by then.
+// the two could wait for each other. The parent has the lower id. A pause comes to the
+// child's row in no order, and holds no other by then.
 func TestWritesOfManyRunsLockTheDeepestFirst(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	for what, write := range map[string]func(ctx context.Context, r *rig) error{

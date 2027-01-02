@@ -24,9 +24,9 @@ type interruption struct{ cause error }
 func (e interruption) Error() string { return "workflow: the pass was stopped: " + e.cause.Error() }
 func (e interruption) Unwrap() error { return e.cause }
 
-// storeError is the store's or the host's failure during a pass
-// (a dropped connection, a full disk). It is never the flow's: the pass ends
-// with nothing settled and no try counted, and the run comes back.
+// storeError is the store's or the host's failure during a pass (a dropped
+// connection, a full disk). It is never the flow's: the pass ends with nothing
+// settled and no try counted, and the run comes back.
 type storeError struct{ err error }
 
 func (e storeError) Error() string {
@@ -336,15 +336,14 @@ func classifyFault(err error) journal.PassEnd {
 	return end
 }
 
-// readSafely is the one place the core reads an error app code made, and
-// runs app code on it: the error's own methods (Error, Unwrap, Is, As,
-// Permanent), the codes table's matches and a policy's DelayFor run only
-// inside read. When one panics, read runs again with plain set, on a plain
-// error that carries the panic, and that error stands in for err: the try or
-// the body fails once with it under its policy, the After runs once with it,
-// and no record is left running. With plain set, read calls no
-// app code: the error has no methods of the app's, and a policy's DelayFor is
-// skipped.
+// readSafely is the one place the core reads an error app code made, and runs
+// app code on it: the error's own methods (Error, Unwrap, Is, As, Permanent),
+// the codes table's matches and a policy's DelayFor run only inside read. When
+// one panics, read runs again with plain set, on a plain error that carries the
+// panic, and that error stands in for err: the try or the body fails once with
+// it under its policy, the After runs once with it, and no record is left
+// running. With plain set, read calls no app code: the error has no methods of
+// the app's, and a policy's DelayFor is skipped.
 func readSafely[T any](err error, where string, read func(err error, plain bool) T) (out T, used error) {
 	defer func() {
 		if v := recover(); v != nil {

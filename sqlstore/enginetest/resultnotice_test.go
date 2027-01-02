@@ -59,10 +59,10 @@ func endsWhenTold(hold func()) workflow.Flow[string, string] {
 	})
 }
 
-// TestResultWokenByTheNotice: a process that waits for a
-// run's result, with a worker that listens and a poll that is far away, has
-// the result as soon as another process ends the run. Without a listener the
-// same wait takes its whole poll.
+// TestResultWokenByTheNotice: a process that waits for a run's result, with a
+// worker that listens and a poll that is far away, has the result as soon as
+// another process ends the run. Without a listener the same wait takes its
+// whole poll.
 func TestResultWokenByTheNotice(t *testing.T) {
 	dsn := enginetest.PostgresDSN(t)
 	if prefix := os.Getenv(envResultPrefix); prefix != "" {

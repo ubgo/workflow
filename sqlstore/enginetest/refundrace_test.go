@@ -682,9 +682,9 @@ func payBack(ctx context.Context, ops *engine.Engine, h workflow.Handle[string])
 
 // operate does one thing an operator may do to a run of the order, by n from 0 to 13: 0
 // resumes the parcel, and the others may do another one than n says. what is "" when
-// the run it chose is not there, or did nothing yet. after says
-// that the refund had been called before it was asked, and that it would bring
-// back what the refund speaks for.
+// the run it chose is not there, or did nothing yet. after says that the refund had
+// been called before it was asked, and that it would bring back what the refund speaks
+// for.
 func operate(ctx context.Context, ops *engine.Engine, id workflow.RunID, r *rand.Rand, n int) (what string, after bool, err error) {
 	order, err := history.Read(ctx, ops.Backend(), workflow.RunRef{ID: id})
 	if err != nil {

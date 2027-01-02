@@ -48,15 +48,15 @@ func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) erro
 }
 
 // admit wins the run's limit slots under its lease, before its pass. On a
-// backend with the limits ability every run is admitted through Admit, one
-// that names no key too, so a run whose body now names fewer keys gives
-// back the others. Only a run that never named one (Claimed.NoLimits) is not,
-// and only before its first renewal is due: after a slower claim the admission
-// is the first to hear that the run was taken away. A run that does not get a
-// slot is given back with no try counted; the backend's claim passes over it
-// until the full key has room or the time to ask again comes
-// (Admission.AskAgainAt). ok is false for a run that
-// is not admitted, and end is then what is to be told of it.
+// backend with the limits ability every run is admitted through Admit, one that
+// names no key too, so a run whose body now names fewer keys gives back the
+// others. Only a run that never named one (Claimed.NoLimits) is not, and only
+// before its first renewal is due: after a slower claim the admission is the
+// first to hear that the run was taken away. A run that does not get a slot is
+// given back with no try counted; the backend's claim passes over it until the
+// full key has room or the time to ask again comes (Admission.AskAgainAt). ok
+// is false for a run that is not admitted, and end is then what is to be told
+// of it.
 func (p *pass) admit(k *keeper) (end passEnd, ok bool) {
 	keys, err := p.limitKeys(k.ctx)
 	if err != nil {
