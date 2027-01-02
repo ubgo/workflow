@@ -326,6 +326,10 @@ func TestPanicInAWriteLetsGo(t *testing.T) {
 				for name, call := range map[string]func() error{"create": create, "claim": claim, "cancel": cancelAll} {
 					inTx = 0
 					for n := int64(1); ; n++ {
+						// One run each time: a cancel asks the clock again for each.
+						if err := errors.Join(cancelAll(), create()); err != nil {
+							t.Fatal(err)
+						}
 						var err error
 						returned, got := false, make(chan any, 1)
 						c.left.Store(n)
