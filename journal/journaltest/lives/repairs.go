@@ -44,6 +44,7 @@ const (
 	repairTwice     = "an action asked for its run twice in one try"
 	repairUndone    = "an order that was repaired was given back whole"
 	repairRefused   = "~undo asks a person about an order that was repaired"
+	repairAsked     = "an order stops and asks about a parcel that was sent after the yes to a new one"
 	repairBusy      = "~a reset is refused, since somebody has the order"
 )
 
@@ -51,7 +52,7 @@ const (
 func RepairStories() []string {
 	return append([]string{
 		repairOfFailed, repairOfWaiting, repairOfDone, repairNewKey, repairOtherKey, repairSameKey, repairDropped, repairHeardYes, repairSeen,
-		repairLost, repairNoStart, repairTwice, repairUndone,
+		repairLost, repairNoStart, repairTwice, repairUndone, repairAsked,
 	}, repairActs...)
 }
 
@@ -118,6 +119,8 @@ type repairLife struct {
 	times   map[InsidePoint]int
 	effects map[string]*repairEffect // by key
 	allowed map[string]int           // by call: how many new keys operators gave it
+	sent    int                      // so many times a parcel was asked for at the provider
+	early   bool                     // an operator gave the parcel a new key while a child could still act
 	working int
 	answers int                          // the yeses said so far
 	done    map[int]journal.ResetRequest // the resets, by the attempt that each began
@@ -273,8 +276,11 @@ func (a repairAct) Undo(ctx context.Context, _ int, out string) error {
 
 func (a repairAct) Run(ctx context.Context, _ int) (string, error) {
 	m, key := a.m, callKey(ctx)
-	if a.call == "charge" {
+	switch a.call {
+	case "charge":
 		m.at(AtCharge)
+	case "ship":
+		m.locked(func() { m.sent++ })
 	}
 	if err := m.works(ctx, m.takes[a.call]); err != nil {
 		return "", err
@@ -462,7 +468,7 @@ func (m *repairLife) reset() bool {
 		req.Seen = plan.Mark
 	}
 	back := m.willReset(req)
-	if err := m.host.Reset(m.id, req); err != nil {
+	if err := m.resetNow(v, req); err != nil {
 		m.locked(back)
 		return m.refused(v, req, err)
 	}
@@ -482,6 +488,23 @@ func (m *repairLife) reset() bool {
 		m.count[repairSeen]++
 	}
 	return true
+}
+
+// resetNow resets the order, which was as v shows, and notes whether a child could still act as it got a new key.
+func (m *repairLife) resetNow(v journal.View, req journal.ResetRequest) error {
+	isNew := slices.Contains(req.NextKey, "ship#0")
+	if isNew && !m.areStopped(v) {
+		m.locked(func() { m.early = true })
+	}
+	err := m.host.Reset(m.id, req)
+	if err != nil || !isNew {
+		return err
+	}
+	now, err := m.st.View(bg, m.id)
+	if err == nil && !m.areStopped(now) { // it began after v was read
+		m.locked(func() { m.early = true })
+	}
+	return err
 }
 
 // willReset gives the calls their new keys, before the next attempt may use them. It returns what takes that back.
@@ -586,6 +609,10 @@ func (m *repairLife) refused(was journal.View, req journal.ResetRequest, err err
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.say("a reset is refused, %+v: %v", req, err)
+	if errors.Is(err, journal.ErrMisuse) && m.mayAsk() && !slices.Contains(req.NextKey, "ship#0") {
+		m.count[repairAsked]++
+		return false
+	}
 	isStill := was.Status.Stopped() && m.working == 0
 	if (errors.Is(err, journal.ErrLeaseLost) || errors.Is(err, journal.ErrPlanChanged)) && !isStill {
 		m.count[repairBusy]++
@@ -594,6 +621,10 @@ func (m *repairLife) refused(was journal.View, req journal.ResetRequest, err err
 	m.lie("a reset is refused, and nothing stands against it", "the order was %s: %+v: %v", was.Status, req, err)
 	return false
 }
+
+// mayAsk reports whether the order may ask about a parcel: an operator gave the call a new key while its child could
+// still act, and it did. That yes was to what stood then, so a person is asked again. m.mu is held.
+func (m *repairLife) mayAsk() bool { return m.early && m.sent > 0 }
 
 // play plays the order until it is done and nobody resets it any more.
 func (m *repairLife) play() {
@@ -628,7 +659,15 @@ func (m *repairLife) play() {
 				m.answer()
 			}
 		case journal.RunChanged, journal.RunCancelled:
-			m.locked(func() { m.lie("an order ends, and nobody asked for it", "%s: %+v", v.Status, v.Err) })
+			asks := false
+			m.locked(func() {
+				if asks = v.Err != nil && strings.Contains(v.Err.Code, journal.CodeUnsettled) && m.mayAsk(); !asks {
+					m.lie("an order ends, and nobody asked for it", "%s: %+v", v.Status, v.Err)
+				}
+			})
+			if asks {
+				m.repair(v)
+			}
 		}
 		quiet = 0
 		m.locked(func() {
@@ -644,9 +683,10 @@ func (m *repairLife) play() {
 	m.hold()
 }
 
-// repair resets a failed order, as any operator may, and when none may any more from the call that failed.
+// repair resets an order that failed or asks, as any operator may, and when none may any more from the call that failed
+// or that asks.
 func (m *repairLife) repair(v journal.View) {
-	if v.Err == nil || !strings.Contains(v.Err.Msg, errRepairNo.Error()) {
+	if v.Status == journal.RunFailed && (v.Err == nil || !strings.Contains(v.Err.Msg, errRepairNo.Error())) {
 		m.locked(func() { m.lie("an order fails on an error that nothing in it made", "%+v", v.Err) })
 		return
 	}
@@ -659,11 +699,25 @@ func (m *repairLife) repair(v journal.View) {
 	if err != nil {
 		m.Fatal(err)
 	}
-	if now.Status != journal.RunFailed {
+	if now.Status != v.Status || now.Attempt != v.Attempt {
 		return
 	}
 	req := journal.ResetRequest{From: now.Anchor}
-	if err := m.host.Reset(m.id, req); err != nil {
+	err = errors.New("it asks about a parcel")
+	if now.Status == journal.RunFailed {
+		err = m.resetNow(now, req)
+	}
+	if asks := false; err != nil {
+		if m.locked(func() { asks = m.mayAsk() }); asks { // a person looked at the provider, and says yes to one more parcel
+			if now.Status == journal.RunChanged {
+				req.From = "ship#0"
+			}
+			req.NextKey = []string{"ship#0"}
+			m.willReset(req)
+			err = m.resetNow(now, req)
+		}
+	}
+	if err != nil {
 		m.refused(now, req, err)
 		return
 	}
