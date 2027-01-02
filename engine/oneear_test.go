@@ -54,6 +54,7 @@ func (e *ears) Listen(ctx context.Context, wake func()) error {
 	hold := e.hold
 	e.hold = nil
 	e.mu.Unlock()
+	changed()
 	if hold != nil {
 		<-hold
 	}
@@ -240,6 +241,12 @@ func TestAWorkerThatStartsAsTheLastOneStopsIsHeard(t *testing.T) {
 	if err := ws[0].Drain(r.ctx); err != nil {
 		t.Fatal(err)
 	}
+	// Drain may return before the worker has left its listener, and the next one would share it
+	r.eventually("the old listener to be closing", func() bool {
+		be.mu.Lock()
+		defer be.mu.Unlock()
+		return be.hold == nil
+	})
 	next, nextEnded := earWorker(r, "")
 	r.eventually("the listener of the next worker", func() bool { now, _ := be.count(); return now == 2 })
 	select {
