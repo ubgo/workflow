@@ -191,9 +191,9 @@ func Permanent(err error) error {
 // another input, such as another amount: the refusal says nothing of the first, which
 // stands beside it. NextKey is the exception: the no to the new request says nothing of
 // what a [Keyed] action did under the replaced key, and is permanent all the same. The
-// run's own error still names that work when the run ends on a permanent error. So it is of
-// what an attempt did after it went on as new ([Ref.ContinueAsNew]) with another input than
-// this one did: a no here says nothing of it, and only the run's own error names it. And it
+// run's own error still names that work when the run ends on a permanent error. The same
+// holds for what an older attempt did after it had gone on as new ([Flow.ContinueAsNew]) with
+// another input than this one: a no is permanent, and only the run's own error names that work. And it
 // is false for work that was done and whose result could not be saved ([ErrUnsaved]).
 //
 // An error that wraps another speaks for it: [Permanent], or a Permanent() that is true,
