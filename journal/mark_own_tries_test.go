@@ -38,4 +38,10 @@ func TestTheMarkOfAPlanSeesATryOfTheRunItself(t *testing.T) {
 	if seen == mark(waits(2)) {
 		t.Error("a second try of the charge, which may stand too, leaves the mark of the plan as it was")
 	}
+	polls := func(n int) func(*journal.Record) {
+		return func(r *journal.Record) { r.Status, r.Snoozes = journal.StatusSnooze, n }
+	}
+	if seen != mark(waits(1, polls(1))) || seen != mark(waits(1, polls(2))) {
+		t.Error("the call only asked to run later, and whoever looked at the plan has to look again")
+	}
 }
