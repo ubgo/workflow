@@ -166,16 +166,17 @@ func (m *wordLife) finishUndo(opts ...undo.Option) (undo.Result, error) {
 
 const askedWithoutAction = "undo was asked without the action of an undo that was cut off"
 
-// holdWithoutActions is a program that has none of the undo actions, asked after an undo was cut off: the bank may
-// have given back what that undo asked for. What undo says then of such a charge has to tell of the undo that
-// began, or a person who reads it gives the money back once more.
+// holdWithoutActions is a program that has none of the undo actions, asked after an undo was cut off. The bank may
+// have given a charge back to that undo, which never heard of it. What undo says then of such a charge has to tell
+// of the undo that began, or a person who reads it gives the money back once more. Where the bank refused, nothing is
+// back, and nothing has to be said.
 func (m *wordLife) holdWithoutActions() {
 	st := m.coded(m.st)
 	knows, _ := undo.Plan(bg, st, m.id, m.actions())
 	lacks, err := undo.Plan(bg, st, m.id, nil)
 	for _, e := range knows.Effects {
-		if _, missing := m.st.View(bg, e.Undo.ID); missing != nil {
-			continue // no undo of it began
+		if !slices.ContainsFunc(m.charges, func(c *charge) bool { return c.byUndo && m.isNamed(c, []string{e.Key}) }) {
+			continue
 		}
 		i := slices.IndexFunc(lacks.NotCovered, func(n undo.NotCovered) bool { return n.Key == e.Key })
 		if i < 0 {
