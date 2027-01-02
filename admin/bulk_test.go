@@ -1,6 +1,7 @@
 package admin_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -127,10 +128,13 @@ func TestBulkGoesOnToTheLastRun(t *testing.T) {
 	const n = 2*admin.DefaultLimit + 20
 	wd := newWorld(t)
 	eng := engine.New(wd.be, engine.Clock(wd.clock))
+	var ids []string
 	for i := range n {
-		if _, err := orderV1.Start(wd.ctx, eng, order{ID: fmt.Sprint("o-", i)}); err != nil {
+		run, err := orderV1.Start(wd.ctx, eng, order{ID: fmt.Sprint("o-", i)})
+		if err != nil {
 			t.Fatal(err)
 		}
+		ids = append(ids, string(run.Ref().ID))
 	}
 	h := newHandler(t, admin.New(eng), (&allowAll{}).auth())
 	for _, dry := range []bool{true, false} {
@@ -146,11 +150,17 @@ func TestBulkGoesOnToTheLastRun(t *testing.T) {
 				t.Fatalf("%d %s", rec.Code, rec.Body)
 			}
 			matched, changed, after = matched+b.Matched, changed+b.Changed, b.Next
-			if strings.Contains(after, "run") {
-				t.Fatalf("next %q names a run", after)
-			}
 			if after == "" {
 				break
+			}
+			sealed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(after, "c."))
+			if err != nil {
+				t.Fatalf("next %q: %v", after, err)
+			}
+			for _, id := range ids {
+				if strings.Contains(after, id) || strings.Contains(string(sealed), id) {
+					t.Fatalf("next %q names run %s", after, id)
+				}
 			}
 		}
 		if want := map[bool]int{true: 0, false: n}[dry]; after != "" || matched != n || changed != want {
