@@ -153,3 +153,13 @@ func TestLoggerPanic(t *testing.T) {
 		t.Fatalf("events %d, want the second one", n)
 	}
 }
+
+// A logger that panics over labels that could not be read loses its line, and the failure is
+// sent without them.
+func TestALoggerThatPanicsLosesNoFailure(t *testing.T) {
+	rep, tr := started(t, sentry.WithAllLabels(exitLabels{}), sentry.WithLogger(slog.New(panicHandler{})))
+	rep.Observer()(failedRun("a"))
+	if n := len(flushed(t, rep, tr)); n != 1 {
+		t.Errorf("events %d, want the failure", n)
+	}
+}

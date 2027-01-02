@@ -12,7 +12,6 @@ import (
 	sentrygo "github.com/getsentry/sentry-go"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // ErrNoHub is New's refusal of a nil hub: this package never falls back to
@@ -49,7 +48,6 @@ func New(hub *sentrygo.Hub, opts ...Option) (*Reporter, error) {
 			o(&cfg)
 		}
 	}
-	cfg.logger = hostkit.KeptLog(cfg.logger)
 	for _, k := range slices.Sorted(maps.Keys(cfg.keys)) {
 		if !tagKey(k) {
 			return nil, fmt.Errorf("%w: %q makes the tag %q", ErrLabelKey, k, TagLabelPrefix+k)

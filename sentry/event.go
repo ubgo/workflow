@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -98,8 +99,7 @@ var pointers = regexp.MustCompile(`0x[0-9a-fA-F]+`)
 func (r *Reporter) send(ctx context.Context, f Failure) {
 	defer func() {
 		if p := recover(); p != nil {
-			defer func() { _ = recover() }() // a logger that panics too must not end the process
-			r.cfg.logger.Error("sentry: sending a failure panicked", "run", f.Run, "panic", p)
+			r.cfg.log(slog.LevelError, "sentry: sending a failure panicked", "run", f.Run, "panic", p)
 		}
 	}()
 	client := r.hub.Client()
@@ -199,6 +199,13 @@ func clip(v string) string {
 	return v[:n]
 }
 
+// log writes one line. A log handler that panics loses that line alone: the failure is still
+// sent, and the process goes on.
+func (c config) log(level slog.Level, msg string, args ...any) {
+	defer func() { _ = recover() }()
+	c.logger.Log(context.Background(), level, msg, args...)
+}
+
 // labels are the run's labels the options let through, read from the
 // LabelSource; none when no option asked for them or the read failed. Each
 // read runs in its send's goroutine, bounded by WithLabelTimeout; sends left
@@ -211,7 +218,7 @@ func (r *Reporter) labels(ctx context.Context, f Failure) map[string]string {
 	}
 	info, err := c.readLabels(ctx, f)
 	if err != nil {
-		c.logger.Warn("sentry: reading the run's labels failed; sent without them", "run", f.Run, "err", err)
+		c.log(slog.LevelWarn, "sentry: reading the run's labels failed; sent without them", "run", f.Run, "err", err)
 		return nil
 	}
 	out := map[string]string{}
