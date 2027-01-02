@@ -44,18 +44,18 @@ func TestARefundThatCouldNotBeSentWasMadeAgain(t *testing.T) {
 			}
 			return "goes on", nil
 		})
-		pass := func(owed ...journal.OwedCall) (journal.PassResult, string) {
+		pass := func(owed ...journal.OwedCall) (journal.PassResult, journal.InlineStore) {
 			st, now := journal.NewMemoryJournal(), time.Unix(1000, 0)
 			b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Flow: "order", Version: 1, Input: []byte(`"o"`), Now: now})
 			if err != nil {
 				t.Fatal(err)
 			}
 			b.Instance, b.Owed = "i", owed
-			res := fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Now: now, Codec: codec.JSON()})
-			r := refundIn(t, st)
-			return res, cmp.Or(r.Request, r.Meant)
+			return fl.Pass(bg, journal.PassRequest{Run: "r", Lease: b.Lease, Journal: st, Begun: b, Now: now, Codec: codec.JSON()}), st
 		}
-		res, request := pass()
+		res, st := pass()
+		r := refundIn(t, st)
+		request := cmp.Or(r.Request, r.Meant)
 		if res.End != journal.PassDone || request == "" {
 			t.Fatalf("setting, %s: %s, %v, the refund stands for %q", name, res.End, res.Err, request)
 		}
