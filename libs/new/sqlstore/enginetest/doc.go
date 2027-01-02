@@ -30,7 +30,7 @@
 //	Schedules and versions                schedulerelease versions checksends
 //	Order of locks                        childlock lockdepth lockorder onewalk apptxlocks samekey
 //	                                      busytop
-//	The app's transactions, and notices   apptx notify resultnotice commitbusy
+//	The app's transactions, and notices   apptx appwrites notify resultnotice commitbusy
 //	Damaged rows                          anynumber damagedcount damagedparent damagedrows damagedstart
 //	                                      textnumbers schedmend
 //	Long texts and big writes             bigwrite longtexts toobig
