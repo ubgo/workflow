@@ -128,7 +128,8 @@ func (e *Engine) lacked(ctx context.Context, l backend.NeedLister, after time.Du
 func (w *Worker) strandCheck(ctx context.Context) error {
 	bctx, cancel := w.e.bounded(ctx)
 	defer cancel()
-	vs, err := call(bctx, w.e, "Versions", w.e.Versions)
+	var vs []backend.VersionCount
+	err := guard("Versions", func() (err error) { vs, err = w.e.Versions(bctx); return err })
 	switch {
 	case err != nil && bctx.Err() != nil && ctx.Err() == nil && !w.opt.strict:
 		w.e.logf(slog.LevelWarn, "the look for stranded runs had no answer within one lease; the worker starts without it", "err", err)

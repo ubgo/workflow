@@ -19,9 +19,8 @@ import (
 // It looks for work once more after the call, so what was started before it is included.
 // It does not wait for a run that no worker serves, nor for a schedule of a flow that has
 // no version yet, nor for a run that is paused or waits for a limit. When the worker
-// cannot reach the backend, or the tick of a schedule fails, it keeps waiting. It tries at
-// once and then after pauses that grow, in real time: up to one Poll, and for a tick up to
-// GiveBackDelay. When ctx ends, its error names what failed.
+// cannot reach the backend, or the tick of a schedule fails, it keeps waiting, with a short
+// pause before each new try; when ctx ends, its error names what failed.
 //
 // Work that has to wait for its time is not due now. That is so for a call that failed and
 // has a Retry, and for a run that the worker gave back, since the store refused a write, say:
@@ -66,7 +65,8 @@ func (w *Worker) idle(ctx context.Context) (saw uint64, err error) {
 			case <-ctx.Done(): // the error is made below
 			case <-looped: // something else woke the loop
 				continue
-			case <-w.e.rest(idleAgain):
+			case <-w.e.rest(idleAgain): // the pause of idle, in place of the one that grows
+				w.asked.Add(1)
 				w.e.wake.notify()
 			}
 		case parked && s.running == 0: // the look did not come to its end: a panic

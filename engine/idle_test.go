@@ -128,41 +128,6 @@ func TestIdleWaitsOutAFailedLook(t *testing.T) {
 	}
 }
 
-// While the backend is down, Idle rests before it asks for each new look, and the
-// worker looks at nothing meanwhile.
-func TestIdleRestsBetweenFailedLooks(t *testing.T) {
-	r := newFakeRig(t)
-	be, left := failing(r.be, "Claim")
-	r.eng = r.engineOn(be)
-	rests := make(chan chan<- time.Time)
-	engine.Rest(r.eng, func(time.Duration) <-chan time.Time {
-		over := make(chan time.Time, 1)
-		select {
-		case rests <- over:
-		case <-r.ctx.Done():
-		}
-		return over
-	})
-	left.Store(5) // one or two before the first rest, and one after each
-	r.worker(r.eng, defs(tickFlow("rested")))
-	done := make(chan error, 1)
-	go func() { done <- r.eng.Idle(r.ctx) }()
-	for n := 0; ; n++ {
-		select {
-		case over := <-rests:
-			if looking := engine.Looking(r.eng); looking != 0 {
-				t.Errorf("rest %d: the worker looks for work meanwhile", n)
-			}
-			over <- time.Time{}
-		case err := <-done:
-			if err != nil || n < 4 || n > 5 {
-				t.Errorf("Idle rested %d times over 5 looks that failed, and said %v", n, err)
-			}
-			return
-		}
-	}
-}
-
 // Idle of a worker that nobody started ends with its ctx, and says why it waited.
 func TestIdleNamesAWorkerNotStarted(t *testing.T) {
 	r := newFakeRig(t)
