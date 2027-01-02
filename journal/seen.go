@@ -30,9 +30,6 @@ func markOf(v View, req ResetRequest, plan ResetPlan, steps resetSteps, read Rea
 	open := []tries{{Key: FromBody, Tries: v.BodyTries}}
 	for _, r := range v.Records {
 		if r.isEffect() && !r.hasNoEffect() && !r.Finished() {
-			if r.Status == StatusSnooze {
-				r.Status = StatusRetry
-			}
 			open = append(open, tries{r.Key, r.Status, r.Tries})
 		}
 	}
