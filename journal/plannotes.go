@@ -193,7 +193,7 @@ func (p *planner) unknownBefore() []string {
 	var out []string
 	for _, s := range p.view.notEmptied(p.view.Stands()) {
 		if s.in.mayStandPruned(p.view.stretches()[0]) {
-			out = append(out, fmt.Sprintf("generation %d of attempt %d, which was pruned", s.Generation, s.Attempt))
+			out = append(out, fmt.Sprintf("generation %d of attempt %d, which was pruned", s.Generation, s.Attempt)+s.doubt().aside())
 			continue
 		}
 		if !s.isOf(p.view.Instance) || s.Attempt == p.view.Attempt || s.happened() || s.Reached || s.GivenBack {

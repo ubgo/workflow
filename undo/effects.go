@@ -89,30 +89,22 @@ func (w *runPlanner) refuseTries(tries []callRecord) error {
 
 // refuseEffect refuses the effect of try r, which covered may have given back, for the reason
 // why, with the way out for a person. It names what the run's own flow tried as well.
-// When an earlier Run undid it, before the run was changed or the store lost something, the
-// way out says that: who gives back by hand would do it once more. That Run named the effect
-// by the tries as they are here, as long as those with its key were the only ones.
+// When an earlier Run undid it, or began to, before the run was changed, the store lost something
+// or the action was left out, the way out says that. That Run named the effect by the tries as
+// they are here, as long as those with its key were the only ones.
 func (w *runPlanner) refuseEffect(r callRecord, covered compensation, why, out string) error {
 	if r.Status == journal.StatusDone {
-		undone, err := w.isUndone(w.effectOf(r))
+		run, err := readUndoRun(w.read, undoRunID(w.effectOf(r)))
 		if err != nil {
 			return err
 		}
-		if undone {
-			out = undoneBefore
-		}
+		out = run.wayOut(out)
 	}
 	if refused := w.refusedOf(r); covered.by != "" && refused != "" {
 		covered.by = refused + covered.by
 	}
 	w.refuse(w.path(r.name), r.Action, covered, why, out)
 	return nil
-}
-
-// isUndone reports whether an earlier Run undid the effect.
-func (p *planner) isUndone(e effect) (bool, error) {
-	run, err := readUndoRun(p.read, undoRunID(e))
-	return run.undone, err
 }
 
 // planKeyed plans a keyed action's effects, one for each key its tries were
@@ -289,10 +281,10 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		// A try that failed or whose worker crashed may have made an effect
 		// of its own, and without a key nothing ties it to this success.
 		why := r.Action + ": an earlier try failed or its worker crashed, and the action is not keyed, so that try may have made an effect too"
-		w.refuse(path, r.Action, covered, why, w.byHand())
+		return w.refuseEffect(r, covered, why, w.byHand())
 	case w.skip[path]:
 	case w.byName[r.Action] == nil:
-		return w.refuseEffect(r, covered, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip. "+w.notAgain())
+		return w.refuseEffect(r, covered, r.Action+", finished", "pass its undo action, or "+w.byHand())
 	case len(r.Input) == 0 || len(r.Output) == 0:
 		return w.refuseEffect(r, covered, r.Action+": its saved input or result is no longer kept", w.byHand())
 	default:

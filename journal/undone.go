@@ -91,6 +91,28 @@ func (v View) undoBegan(identity, key string, attempt int) bool {
 	return identity != "" && (names(v.Undone) || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.N >= attempt && names(a.Undone) }))
 }
 
+// undoBeganFor is undoBegan for call r of stretch s. A Spawn has no identity: its items have.
+func (v View) undoBeganFor(r Record, s Stretch) bool {
+	if r.Kind != KindSpawn {
+		return v.undoBegan(r.Request, s.SentKey(r), s.Attempt)
+	}
+	return slices.ContainsFunc(s.Children, func(l ChildLink) bool {
+		return l.Record == r.Key && v.undoBegan(l.Identity, WithDecline(l.Identity, s.Declines[l.Identity]), s.Attempt)
+	})
+}
+
+// UndoBeganOver reports whether an undo that was to give back something of this generation
+// began, of which a prune left only a line. An undo marks the calls that it can read, and each
+// identity begins with the instance of its generation: so one that began after the prune does
+// not count, since it gave nothing of it back.
+func (v View) UndoBeganOver(line Stretch) bool {
+	instance := instanceOf(line.Instance, line.Pruned)
+	names := func(m *UndoMark) bool {
+		return m != nil && (instance == "" || slices.ContainsFunc(m.Calls, func(c UndoneCall) bool { return strings.HasPrefix(c.Identity, instance+"/") }))
+	}
+	return names(v.Undone) || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.N >= line.Attempt && names(a.Undone) })
+}
+
 // clone is a copy that shares nothing with m.
 func (m *UndoMark) clone() *UndoMark {
 	if m == nil {

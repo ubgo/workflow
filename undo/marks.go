@@ -78,6 +78,15 @@ func marksFor(read journal.ReadRun, target journal.RunID, effects []effect) (map
 	return marks, nil
 }
 
+// isMarked reports whether an undo of v began that was to give back something of its child with
+// that identity.
+func isMarked(v journal.View, identity string) bool {
+	names := func(m *journal.UndoMark) bool {
+		return m != nil && slices.ContainsFunc(m.Calls, func(c journal.UndoneCall) bool { return c.Identity == identity })
+	}
+	return names(v.Undone) || slices.ContainsFunc(v.Attempts, func(a journal.AttemptEnd) bool { return names(a.Undone) })
+}
+
 // topFirst puts a run before those below it. The one at the top starts the others, so when
 // somebody had the work go on meanwhile, the first mark is refused, and no run keeps one of
 // an undo that gave nothing back.

@@ -150,6 +150,7 @@ var standReaders = map[string]string{
 	"journal/stands.go AskedAgain":          "names the call: what the child gave back may be what the line speaks for too",
 	"undo/givenback.go noteGivenBackByName": "bodies and Runs alone",
 	"undo/compensations.go namesOfStanding": "bodies and Runs alone",
+	"undo/steprun.go readUndoRun":           "asked about an undo run, whose one call is a Do",
 	"undo/plan.go records":                  "asked about a Do alone: planChildren looks into the children",
 }
 

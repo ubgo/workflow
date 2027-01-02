@@ -101,6 +101,7 @@ func (v View) Stands() []Stand {
 				if at.Pruned, at.GivenBack = true, s.Pruned.NothingLeft; at.GivenBack {
 					at.word.state = UndoneDone
 				}
+				at.UndoBegan = !at.GivenBack && v.UndoBeganOver(s)
 				out = append(out, at)
 			}
 			continue
@@ -114,7 +115,7 @@ func (v View) Stands() []Stand {
 			x := at
 			x.Record, x.Done, x.word = r, r.Status == StatusDone, v.claimOn(r, s).word()
 			x.GivenBack = x.word.state == UndoneDone
-			x.UndoBegan = v.undoBegan(r.Request, s.SentKey(r), s.Attempt)
+			x.UndoBegan = v.undoBeganFor(r, s)
 			if r.hasMatchedKey() {
 				x.sent, x.effect = s.SentKey(r), s.effectKey(r)
 				read, sentAgain := later[x.effect]

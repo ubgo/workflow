@@ -121,6 +121,7 @@ func (c undoCall) Run(ctx context.Context, _ stepInput) (bool, error) {
 // undoRunState is what became of an undo run so far; the zero value: it is not there.
 type undoRunState struct {
 	undone  bool // the effect was undone: the run is done, or its call is, whatever the run came to after it
+	began   bool // its call was made, or may have been, and nobody knows that it did nothing
 	stopped bool // no pass runs it any more
 	status  journal.RunStatus
 	from    string // the call it failed at, to resume it from there; "" when it did not fail at one
@@ -140,6 +141,7 @@ func readUndoRun(read journal.ReadRun, id workflow.RunID) (undoRunState, error) 
 	}
 	failed := v.Status == journal.RunFailed
 	out := undoRunState{undone: v.Status == journal.RunDone, stopped: v.Status.Stopped(), status: v.Status}
+	out.began = !out.stopped || len(v.Stands()) > 0
 	if failed {
 		out.attempt = v.Attempt
 	}
@@ -164,6 +166,21 @@ func (s undoRunState) stuck() string {
 		return "its undo run stopped as changed before it gave this back, and Run stops here: finish it with the version of package undo that began it, or " + byHand
 	}
 	return ""
+}
+
+// wayOut is out, the way out of a refusal of the effect that the undo run was to give back, with
+// what came of that run first: who gives it back by hand and does not know may do it once more.
+func (s undoRunState) wayOut(out string) string {
+	stuck := s.stuck()
+	switch {
+	case s.undone:
+		return undoneBefore
+	case stuck != "":
+		return "an undo of it began, and " + stuck
+	case s.began:
+		return "an undo of it began, and nobody knows whether that gave it back: " + out
+	}
+	return out
 }
 
 // maxRunKey is the longest run id that package workflow takes from an author.

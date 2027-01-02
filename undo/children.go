@@ -124,7 +124,7 @@ func (w *runPlanner) planChild(c *childRun) error {
 	}
 	v, err := w.read(run)
 	if errors.Is(err, journal.ErrNotFound) {
-		w.refuse(path, "", w.compensations.of(run, 0, 0, ""), "child run "+string(run)+" is no longer kept", w.byHand())
+		w.refuse(path, "", w.compensations.of(run, 0, 0, ""), "child run "+string(run)+" is no longer kept", hadUndo(isMarked(w.view, c.link.Identity))+w.byHand())
 		return nil
 	}
 	if err != nil {

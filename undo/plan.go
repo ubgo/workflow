@@ -135,7 +135,7 @@ func (p *planner) openAll(ctx context.Context, effects []effect) error {
 		if ctx.Err() != nil {
 			return hostkit.Untold(fmt.Errorf("undo: nothing was undone: ctx ended while the codec opened a payload of %s: %w", e.Path, errors.Join(context.Cause(ctx), err)))
 		}
-		undone, readErr := p.isUndone(e)
+		run, readErr := readUndoRun(p.read, undoRunID(e))
 		if readErr != nil {
 			return readErr
 		}
@@ -144,13 +144,10 @@ func (p *planner) openAll(ctx context.Context, effects []effect) error {
 			out = p.openLater()
 			p.locked = append(p.locked, lockedEffect{e.Path, err})
 		}
-		if undone {
-			out = undoneBefore
-		}
 		if journal.Temporary(err) {
 			away = err
 		}
-		p.refuse(e.Path, e.Action, compensation{}, why, out) // one with a compensation is not planned
+		p.refuse(e.Path, e.Action, compensation{}, why, run.wayOut(out)) // one with a compensation is not planned
 	}
 	return nil
 }
@@ -311,21 +308,20 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 			p.noteGivenBack(path, "", c)
 		default:
 			why := "generation " + strconv.Itoa(s.Generation) + " of run " + string(v.Run) + " was pruned, so its effects cannot be told"
-			p.refuse(path, "", c, why, hadUndo(v, s)+p.byHandOf(v, s))
+			p.refuse(path, "", c, why, hadUndo(v.UndoBeganOver(s))+p.byHandOf(v, s))
 		}
 	}
 	for g := 1; g <= names.generations; g++ {
 		if g != v.Generation && !kept[g] {
 			why := "generation " + strconv.Itoa(g) + " of run " + string(v.Run) + " is not kept, so its effects cannot be told"
-			p.refuse(prefix+"g"+strconv.Itoa(g), "", compensation{}, why, p.byHand())
+			p.refuse(prefix+"g"+strconv.Itoa(g), "", compensation{}, why, hadUndo(v.UndoBegan())+p.byHand())
 		}
 	}
 }
 
-// hadUndo says of a pruned generation that an undo of the run began while it was there, ""
-// when none did. Its line does not say which calls that was to give back.
-func hadUndo(v journal.View, line journal.Stretch) string {
-	began := v.Undone != nil || slices.ContainsFunc(v.Attempts, func(a journal.AttemptEnd) bool { return a.N >= line.Attempt && a.Undone != nil })
+// hadUndo says of work that is not kept any more that an undo began while it may have been
+// there, "" when none did.
+func hadUndo(began bool) string {
 	if !began {
 		return ""
 	}

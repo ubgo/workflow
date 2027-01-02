@@ -544,6 +544,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore/outbox`: a relay that stood still, in a suspended machine for one, for longer than the host keeps ended runs could start an entry a second time. It renews its lease first now, and passes over an entry that another relay had.
 - `sqlstore`, `sqlstore/outbox`, `admin`, `sentry`: a log handler of the app that panics loses its line and nothing else, as in the engine. In the store it failed the claim of every run while one run could not be read.
 - `undo`: the plan for a run with thousands of calls that nobody knows took minutes, 5 and a half for 2,000 of them, since it asked about a reset from each. It takes less than a second now, and says the same.
+- `undo`: a refusal says that an undo of the charge began, when nobody knows whether that gave the money back or when it was cancelled. Without the undo action, or with a closed payload, it said only to give the charge back by hand, which could pay it twice. The same holds for a child whose run is gone.
+- `journal`: the plan of a reset, the list of a refusal and `Standings` say that an undo began also of a `Spawn` and of a pruned generation. `undo` no longer says it of a generation that was pruned before the undo began: that one gave nothing of it back. `View.UndoBeganOver` answers it.
 
 ## [0.3.0, every module] - not released yet
 
