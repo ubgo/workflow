@@ -255,7 +255,7 @@ A panic in an action is a failed try, and the policy applies. A panic in the fun
 | `ErrNotFound` | no such run, or no such call in it | check the id and the store |
 | `ErrNoDryRun` | a rehearsal reached work that cannot be rehearsed | add `DryRun` or `ReadOnly` to the action |
 | `ErrUnknownSignal` | the flow does not list the signal | add it to `Accepts` in `Define` |
-| `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull` | usually fine: the work was not started |
+| `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull`; or you triggered a schedule with `SkipIfRunning` whose last run goes on | usually fine: the work was not started |
 
 Workers, operators and the other modules have errors of their own. [Errors](../reference/errors.md) lists them all.
 

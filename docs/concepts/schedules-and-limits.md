@@ -167,7 +167,7 @@ report nightly next Sat 02:30 paused: true
 acme: report for 2027-01-08
 ```
 
-- **Trigger** starts a run now. The next tick stays where it was.
+- **Trigger** starts a run now, also of a paused schedule. The next tick stays where it was. With `SkipIfRunning` it starts nothing while an earlier run goes on, and returns `ErrSkipped`. The ticks see its run as they see one of their own.
 - **Pause** (`PauseSchedule`) stops the ticks until `ResumeSchedule`. A tick that a worker is starting at that moment may still start its run. What was missed meanwhile follows the `Misfire` rule.
 - **Delete** removes the row. If a worker still declares the schedule, it writes it again at its next start. So remove the line of code first, and delete the row after the last old worker is gone.
 

@@ -25,7 +25,7 @@ Compare with `errors.Is`, never with `==` or by the text. The text says which ru
 |---|---|---|
 | `ErrExists` | `Start` found a run with this key, or one that the same try of an action started | usually nothing: use the handle that came with it |
 | `ErrKeyConflict` | the same key or run id, with another input; it matches `ErrExists` too | use a new key for new work, or look at the run the handle names |
-| `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull` | usually nothing: the work was not started |
+| `ErrSkipped` | the flow's limit is full, and it says `SkipWhenFull`; or you triggered a schedule with `SkipIfRunning` whose last run goes on | usually nothing: the work was not started |
 | `ErrNotFound` | there is no such run, or no such call in it | check the id and the store |
 | `ErrRunEnded` | the run is there, but it is over | start a new run |
 | `ErrUnknownSignal` | the flow does not list this signal; from `CheckSends`: no living worker accepts it | add it to `Accepts` in `Define`, and deploy the workers |

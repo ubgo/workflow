@@ -164,8 +164,9 @@ Ask one question: would the new code make the same calls, with the same inputs, 
 | a new field in a call's input | no `Note` | `Note` tagged `json:"note"` | yes: the empty note is written, so the input differs |
 | the same, left out when empty | no `Note` | `Note` tagged `json:"note,omitempty"` | no, while it stays empty |
 | code inside an action | posts to the old address | posts to the new address | no: a finished call is not run again |
-| options of a call | `Retry` with 3 attempts | `Retry` with 9 attempts | no: the next try uses it |
-| the length of a sleep or a timeout | `Sleep(ctx, "night", 1h)` | `Sleep(ctx, "night", 9h)` | no: a run that sleeps already keeps the date it saved |
+| the `Retry` of a call | 3 attempts | 9 attempts | no: the next try uses it |
+| `Detach`, `ReportEach` or `CountsOnly`, added or taken away | `Call(ctx, "print", printing, o)` | the same with `Detach()` | yes |
+| the length of a sleep or a timeout | `Sleep(ctx, "night", 1h)` | `Sleep(ctx, "night", 9h)` | no: a run that sleeps, waits or has called a child already keeps the time it saved |
 | what is returned after the last call | `return "done"` | `return "shipped"` | no |
 | the name of a Go type | `Order` | `BookOrder` | no: the JSON counts, not the type |
 | the version of a child flow | `Version(1)` | `Version(2)` | no: a parent that waits remembers the child's name only |

@@ -49,7 +49,8 @@ var (
 	// ErrKeyConflict: the same key, or run id, with another input. It matches
 	// ErrExists too, and the handle names the run that holds the key just after.
 	ErrKeyConflict = journal.ErrKeyConflict
-	// ErrSkipped: the limit is full, and it says SkipWhenFull.
+	// ErrSkipped: the limit is full, and it says SkipWhenFull. Or a schedule with
+	// SkipIfRunning was triggered by hand while an earlier run of it goes on.
 	ErrSkipped = errors.New("workflow: not started, the limit is full")
 	// ErrSecret: a value whose type has a WorkflowSecret method would be saved.
 	ErrSecret = errors.New("workflow: a secret value would be saved")
