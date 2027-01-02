@@ -5,6 +5,8 @@ package crew
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -51,6 +53,7 @@ type Crew struct {
 	hung []*workerStore // those whose calls hung, and may be at work again
 	all  sync.WaitGroup
 	held holders
+	most int          // see MostLost
 	late atomic.Int64 // the calls that came to the store after their worker had given up on them
 }
 
@@ -80,15 +83,32 @@ const StoryRefused = "a write was refused, since another worker had the run"
 // Refused is how many writes of a worker were refused since another one had taken the run.
 func (c *Crew) Refused() int64 { return c.held.refused.Load() }
 
-// holders knows the newest lease of each run, as the claims gave them, and holds the store to it: no write under an
-// older one is taken. It asks nobody else, so a store that forgets to look at the lease is named.
+// holders knows each lease of each run, as the claims gave them, and holds the store to them: no write under an older
+// one is taken, and nobody gets a run while another worker has it. It asks nobody else, so a store that forgets to look
+// at the lease is named.
 type holders struct {
-	mu      sync.Mutex // guards newest
+	mu      sync.Mutex // guards what follows but refused
 	newest  map[workflow.RunID]int64
+	leases  map[workflow.RunID]map[int64]*leaseKnown // by token
+	counted map[workflow.RunID]lostCall              // the call for which the store counted the most
 	refused atomic.Int64
 }
 
-func (h *holders) took(run workflow.RunID, l journal.Lease) {
+// leaseKnown is a lease as its worker knows it.
+type leaseKnown struct {
+	took    time.Time // the claim had given it
+	until   time.Time // it is not over before this
+	isEnded bool      // its worker ended the pass itself
+}
+
+// lostCall is how many workers the store says that a call lost.
+type lostCall struct {
+	key string
+	n   int
+}
+
+// took notes a lease for so long that a claim gave, which was asked for at that time.
+func (h *holders) took(run workflow.RunID, l journal.Lease, asked time.Time, long time.Duration) {
 	n, err := strconv.ParseInt(l.Token, 10, 64)
 	if err != nil {
 		return
@@ -96,9 +116,34 @@ func (h *holders) took(run workflow.RunID, l journal.Lease) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.newest == nil {
-		h.newest = map[workflow.RunID]int64{}
+		h.newest, h.leases, h.counted = map[workflow.RunID]int64{}, map[workflow.RunID]map[int64]*leaseKnown{}, map[workflow.RunID]lostCall{}
 	}
 	h.newest[run] = max(h.newest[run], n)
+	if h.leases[run] == nil {
+		h.leases[run] = map[int64]*leaseKnown{}
+	}
+	h.leases[run][n] = &leaseKnown{took: time.Now(), until: asked.Add(long)}
+}
+
+// with changes what is known of a lease.
+func (h *holders) with(run workflow.RunID, l journal.Lease, change func(*leaseKnown)) {
+	n, _ := strconv.ParseInt(l.Token, 10, 64)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if known := h.leases[run][n]; known != nil {
+		change(known)
+	}
+}
+
+// read notes what the store counted, as a worker reads it: the run may be pruned before its life is over.
+func (h *holders) read(run workflow.RunID, calls []journal.Record) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, r := range calls {
+		if r.Reclaims > h.counted[run].n {
+			h.counted[run] = lostCall{r.Key, r.Reclaims}
+		}
+	}
 }
 
 // isOld reports whether another claim of the run came after that of l. Ask before the write: one that came first is fine.
@@ -249,11 +294,15 @@ func (c *Crew) release(defs ...workflow.Definition) error {
 	return c.next()
 }
 
+// manyLost is more workers than a life can lose: in which call of an order that limit ends it is not what a life is
+// about, and with calls that hang one may well lose five. Crew.holdLost holds the count itself.
+const manyLost = 1000
+
 // next begins a worker, in an engine of its own as in a process of its own. c.mu is held.
 func (c *Crew) next() error {
 	ctx, stop := context.WithCancel(c.t.Context())
 	be := &workerStore{Store: c.db, at: c.at, stop: stop, all: &c.all, late: &c.late, held: &c.held, t: c.t}
-	w := engine.New(be, append(c.watchers(be), engine.Lease(c.lease), engine.Grace(c.grace), engine.Logger(nil))...).Worker()
+	w := engine.New(be, append(c.watchers(be), engine.Lease(c.lease), engine.Grace(c.grace), engine.MaxReclaims(manyLost), engine.Logger(nil))...).Worker()
 	if err := w.Register(c.defs...); err != nil {
 		stop()
 		return err
@@ -320,7 +369,39 @@ func (c *Crew) GoHome() {
 	}
 	c.mu.Unlock()
 	c.all.Wait()
+	c.holdLost()
 }
+
+// clockStep is how much earlier a store may see the end of a lease than the worker, since it may save whole milliseconds.
+const clockStep = 5 * time.Millisecond
+
+// holdLost holds the claims to the leases before them, and what the store counted of the workers that each call lost to
+// the leases that were over while their worker had not ended its pass.
+func (c *Crew) holdLost() {
+	c.held.mu.Lock()
+	defer c.held.mu.Unlock()
+	for run, leases := range c.held.leases {
+		lost := 0
+		var before *leaseKnown
+		for _, token := range slices.Sorted(maps.Keys(leases)) {
+			now := leases[token]
+			if before != nil && !before.isEnded {
+				lost++
+				if early := before.until.Sub(now.took); early > clockStep {
+					c.t.Errorf("%s went to a new worker under lease %d, %v before the lease of the one before it was over", run, token, early)
+				}
+			}
+			before = now
+		}
+		call := c.held.counted[run]
+		if c.most = max(c.most, call.n); call.n > lost {
+			c.t.Errorf("%s of %s counts %d workers that were lost, and there were %d", call.key, run, call.n, lost)
+		}
+	}
+}
+
+// MostLost is how many workers one call lost at most, by the count of the store. Ask after GoHome.
+func (c *Crew) MostLost() int { return c.most }
 
 var errWorkerDied = errors.New("the worker died")
 
@@ -419,9 +500,10 @@ type claimAnswer struct {
 
 func (b *workerStore) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	took := func(ctx context.Context) (claimAnswer, error) {
+		asked := time.Now()
 		runs, changes, err := b.Store.Claim(ctx, req)
 		for _, r := range runs {
-			b.held.took(r.Row.ID, r.Lease)
+			b.held.took(r.Row.ID, r.Lease, asked, req.Lease)
 		}
 		return claimAnswer{runs, changes}, err
 	}
@@ -430,7 +512,11 @@ func (b *workerStore) Claim(ctx context.Context, req backend.ClaimRequest) ([]ba
 }
 
 func (b *workerStore) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
-	return around(ctx, b, "", lives.AfterRead, func(ctx context.Context) (journal.Snapshot, error) { return b.Store.Snapshot(ctx, run) })
+	return around(ctx, b, "", lives.AfterRead, func(ctx context.Context) (journal.Snapshot, error) {
+		snap, err := b.Store.Snapshot(ctx, run)
+		b.held.read(run, snap.Records)
+		return snap, err
+	})
 }
 
 func (b *workerStore) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
@@ -445,13 +531,26 @@ func (b *workerStore) Put(ctx context.Context, run workflow.RunID, l journal.Lea
 
 func (b *workerStore) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
 	return around(ctx, b, lives.BeforeSettle, lives.AfterSettle, func(ctx context.Context) ([]journal.Change, error) {
-		return write(b, "the end", s.Run, l, func() ([]journal.Change, error) { return b.Store.Settle(ctx, l, s) })
+		return write(b, "the end", s.Run, l, func() ([]journal.Change, error) {
+			changes, err := b.Store.Settle(ctx, l, s)
+			if err == nil {
+				b.held.with(s.Run, l, func(k *leaseKnown) { k.isEnded = true })
+			}
+			return changes, err
+		})
 	})
 }
 
 func (b *workerStore) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
 	return around(ctx, b, lives.BeforeRenew, lives.AfterRenew, func(ctx context.Context) (bool, error) {
-		return write(b, "a renewal", run, l, func() (bool, error) { return b.Store.Renew(ctx, run, l, d) })
+		return write(b, "a renewal", run, l, func() (bool, error) {
+			asked := time.Now()
+			isCancelled, err := b.Store.Renew(ctx, run, l, d)
+			if err == nil {
+				b.held.with(run, l, func(k *leaseKnown) { k.until = asked.Add(d) })
+			}
+			return isCancelled, err
+		})
 	})
 }
 
