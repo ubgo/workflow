@@ -79,11 +79,28 @@ func TestEveryWordOfAChangedRunIsTrue(t *testing.T) {
 	})
 }
 
+// An undo that takes days is finished, whenever old runs are pruned meanwhile, and once it is over the order is
+// deleted like any other (lives.PrunedUndo).
+func TestNoPruneCutsAnUndoShort(t *testing.T) {
+	const each = 300
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		t.Parallel()
+		clk := &lives.Clock{}
+		st := wordStore(e.Open(t, e.Loc(t), sqlstore.WithClock(clk)), clk) // of its own: a prune is of the whole store
+		var all lives.Tally
+		for seed := range int64(each) {
+			all.Add(lives.PrunedUndo(t, st, workflow.RunID("p"+strconv.FormatInt(seed, 10)), seed))
+		}
+		all.Report(t, lives.PrunedUndoStories())
+	})
+}
+
 // Every wait of a run over a SQL store hears what it must, over resets and deaths of its
 // process (lives.Waits).
 func TestEveryWaitHearsWhatItMust(t *testing.T) {
-	const each = 60
+	const each = 400
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		t.Parallel()
 		clk := &lives.Clock{}
 		s := e.Open(t, e.Loc(t), sqlstore.WithClock(clk))
 		st := lives.WordStore{InlineStore: throughBackend{s, s.Backend(), &sync.Map{}}, Forget: s.Forget, Clock: clk}

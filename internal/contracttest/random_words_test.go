@@ -93,6 +93,15 @@ func TestEveryWordOfAChangedRunIsTrue(t *testing.T) {
 	})
 }
 
+// An undo that takes days is finished, whenever old runs are pruned meanwhile, and once it is over the order is
+// deleted like any other (lives.PrunedUndo).
+func TestNoPruneCutsAnUndoShort(t *testing.T) {
+	t.Parallel()
+	liveMany(t, 4000, 1000, lives.PrunedUndoStories(), func(t testing.TB, _ journal.InlineStore, run workflow.RunID, seed int64) lives.Life {
+		return lives.PrunedUndo(t, wordStore(false), run, seed)
+	})
+}
+
 // wordsWithRace is how many lives of a group the run with the race detector plays. They are not
 // all: the full run plays the full number in the jobs of task test:words.
 const wordsWithRace = 200

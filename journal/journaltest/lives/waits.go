@@ -54,7 +54,7 @@ type letter struct {
 	at       time.Time
 	took     string // the call of this attempt that took it, "" for none
 	gone     bool   // a reset with DropSignals left it with an old attempt
-	inTime   bool   // it came after a wait was reached that took it once: it passes SinceReached
+	inTime   bool   // it came while a wait for it stood open, which took it or would have: it passes SinceReached
 }
 
 // waitLife is one life of a run that waits twice, over resets. It says of each wait what it
@@ -64,6 +64,9 @@ type waitLife struct {
 	st        WordStore
 	r         *rand.Rand
 	deaths    *rand.Rand
+	between   *rand.Rand // whether an operator is faster than the pass that a signal wakes
+	resets    int        // how many resets may still come
+	isOpen    bool       // the attempt ended at a wait, whose signal no pass has read yet
 	id        workflow.RunID
 	kinds     map[string]string // by call
 	comes     [allMoments]bool  // whether a signal comes at the moment of this attempt
@@ -89,7 +92,7 @@ func Waits(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	draw := seedDraw(spread(seed, 1600))
 	m := &waitLife{
 		TB: t, st: st, id: run,
-		r: rand.New(rand.NewSource(seed)), deaths: rand.New(rand.NewSource(seed)),
+		r: rand.New(rand.NewSource(seed)), deaths: rand.New(rand.NewSource(seed)), between: rand.New(rand.NewSource(seed + 3)), resets: 3,
 		kinds: map[string]string{"first": allWaits[draw(5)], "second": allWaits[draw(5)]},
 		keys:  map[string]string{}, count: map[string]int{},
 	}
@@ -100,14 +103,17 @@ func Waits(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	m.begins()
 	m.say("seed %d: first %s, second %s, signals at %v", seed, m.kinds["first"], m.kinds["second"], m.comes)
 	m.play()
-	for range 3 {
-		if m.fault != "" {
-			break
-		}
-		if m.r.Intn(3) == 0 {
+	for m.resets > 0 && m.fault == "" {
+		m.resets--
+		if !m.isOpen && m.r.Intn(3) == 0 {
 			m.send("after the end")
 		}
-		m.reset(from, m.r.Intn(3) == 0)
+		drops := m.r.Intn(3) == 0
+		if m.isOpen {
+			from, drops = pick(m.between, m.reachedCalls()...), m.between.Intn(3) == 0
+			m.count[resetBeforePass]++
+		}
+		m.reset(from, drops)
 		from = waitCalls[m.r.Intn(len(waitCalls))]
 	}
 	life := Life{Log: m.log, Count: m.count}
@@ -127,7 +133,23 @@ func WaitStories() (out []string) {
 		}
 		out = append(out, kind+" took a signal", kind+" heard nothing in time", kind+" got its answer again")
 	}
-	return append(out, "a signal was dropped by a reset", "a signal was sent twice", "a signal came too late")
+	return append(out, resetBeforePass, resetTwice, offerTakenBack, "a signal was dropped by a reset", "a signal was sent twice", "a signal came too late")
+}
+
+const (
+	resetBeforePass = "a run was reset before a pass read the signal that had come"
+	resetTwice      = "a run was reset a second time before a pass began"
+	offerTakenBack  = "a reset takes back an offer that nobody read"
+)
+
+// reachedCalls are the calls that the attempt has come to.
+func (m *waitLife) reachedCalls() (all []string) {
+	for _, r := range m.view().Records {
+		if id := strings.TrimSuffix(r.Key, "#0"); slices.Contains(waitCalls, id) {
+			all = append(all, id)
+		}
+	}
+	return all
 }
 
 func (m *waitLife) say(format string, a ...any) { m.log = append(m.log, fmt.Sprintf(format, a...)) }
@@ -255,8 +277,9 @@ func (m *waitLife) wait(ctx workflow.Ctx, id string) (string, error) {
 	return got, nil
 }
 
-// play is one attempt of the run, to its end.
+// play is one attempt of the run, to its end, or until an operator comes before the pass that a signal wakes.
 func (m *waitLife) play() {
+	m.isOpen = false
 	for range 100 {
 		var st journal.InlineStore = m.st.InlineStore
 		if m.st.Forget != nil && m.deaths.Intn(3) == 0 {
@@ -275,7 +298,14 @@ func (m *waitLife) play() {
 		case m.fault != "":
 			return
 		case errors.Is(err, workflow.ErrWaiting) && len(v.Waits) > 0:
+			n := len(m.letters)
 			m.passTime(v)
+			if m.isOpen = len(m.letters) > n && m.resets > 0 && m.between.Intn(3) == 0; m.isOpen {
+				if m.between.Intn(3) == 0 {
+					m.send("before a pass read the one before it")
+				}
+				return
+			}
 			continue
 		case v.Status != journal.RunFailed || !strings.Contains(fmt.Sprint(err), "no courier"):
 			m.Fatal(v.Status, err, m.log)
@@ -442,10 +472,17 @@ func (m *waitLife) reset(from string, drops bool) {
 		return
 	}
 	m.say("reset from %s, drop signals %v", from, drops)
+	last := m.before
 	m.before, m.planned, m.plannedAt = map[string]string{}, map[string]string{}, m.st.Clock.Now()
 	for _, id := range []string{"first", "second"} {
 		if slices.Index(waitCalls, id) >= slices.Index(waitCalls, from) {
-			m.runsAgain(id, drops)
+			m.runsAgain(id, drops, last)
+		}
+	}
+	for _, l := range m.letters {
+		if drops && l.took == "" && l.inTime { // it was offered, and no wait read it: the offer is taken back
+			l.inTime = false
+			m.count[offerTakenBack]++
 		}
 	}
 	for _, c := range plan.Again { // of the first of them: what the others take hangs on it
@@ -464,16 +501,38 @@ func (m *waitLife) reset(from string, drops bool) {
 	for i := range m.comes {
 		m.comes[i] = m.r.Intn(3) == 0
 	}
+	if calls := m.reachedCalls(); len(calls) > 0 && m.resets > 0 && m.between.Intn(4) == 0 {
+		m.resets--
+		m.count[resetTwice]++
+		m.reset(pick(m.between, calls...), m.between.Intn(2) == 0)
+		return
+	}
 	m.moment(beforeFirst, "before the attempt begins")
 	m.play()
 }
 
-// runsAgain is a wait that the reset moves to the history.
-func (m *waitLife) runsAgain(id string, drops bool) {
+// runsAgain is a wait that the reset moves to the history. One that this attempt did not come to has to hear what it
+// heard in the last one that did.
+func (m *waitLife) runsAgain(id string, drops bool, last map[string]string) {
 	m.count["a reset runs "+m.kinds[id]+" again"]++
-	l := m.taken[id]
-	if !drops {
+	l, isDecided := m.taken[id]
+	if at, ok := m.reached[id]; ok && !isDecided && !drops && m.kinds[id] != waitSleep {
+		for _, l := range m.letters { // it stood open: the first that came for it is its own, and no pass was there to take it
+			isFor := l.name == isYes.Name() || m.kinds[id] == waitSelect
+			if isFor && l.took == "" && !l.gone && !l.at.Before(at) && l.at.Before(at.Add(waitTime)) {
+				l.inTime = true
+				break
+			}
+		}
+	}
+	_, isReached := m.reached[id]
+	was, isKnown := last[id]
+	switch {
+	case drops:
+	case isDecided || isReached:
 		m.before[id] = nameOf(l)
+	case isKnown:
+		m.before[id] = was
 	}
 	delete(m.taken, id)
 	switch {
