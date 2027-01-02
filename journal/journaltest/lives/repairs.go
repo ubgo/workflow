@@ -137,12 +137,13 @@ type repairLife struct {
 
 var repairYes = workflow.NewSignal[int]("yes")
 
-// Repairs is the life that seed names of an order that charges, lets a child ship, waits for a yes, starts a job from
-// an action and sends a mail with a price that is another one each time. Each of them may be refused first, and the start of the job may fail or lose its answer,
-// so that the action asks again in the same try or in the next. Operators reset the order from any call, whether it
-// failed, waits or is done, with new keys or dropped signals or neither. The providers know keys, and the life counts
-// for itself: no call works under more keys than operators gave it, one key starts one job, a yes that was dropped
-// never counts again and one that was not does, and what undo gives back whole leaves nothing.
+// Repairs is the life that seed names of an order that charges, lets a child ship, waits for a yes, starts a job
+// from an action and sends a mail with a price that is another one each time. Each of them may be refused first, and
+// the start of the job may fail or lose its answer, so that the action asks again in the same try or in the next.
+// Operators reset the order from any call, whether it failed, waits or is done, with new keys or dropped signals or
+// neither. The providers know keys, and the life counts for itself: no call works under more keys than operators
+// gave it, one key starts one job, a yes that was dropped never counts again and one that was not does, and what
+// undo gives back whole leaves nothing.
 func Repairs(t testing.TB, st WordStore, seed int64, unit time.Duration, host func(at func(InsidePoint)) RepairHost) Life {
 	r := rand.New(rand.NewSource(seed))
 	m := &repairLife{
