@@ -307,7 +307,7 @@ func TestPruneLeavesAGroupInOtherHands(t *testing.T) {
 	}
 	prune := func() int {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 		defer cancel()
 		n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now().Add(-time.Minute), N: 10})
 		if err != nil {

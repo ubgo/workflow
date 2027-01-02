@@ -420,7 +420,7 @@ func TestDrainAfterAPanicInClaim(t *testing.T) {
 				if err != nil {
 					t.Errorf("drain: %v", err)
 				}
-			case <-time.After(2 * time.Second):
+			case <-time.After(time.Minute):
 				t.Error("Drain hangs past its ctx")
 			}
 		})

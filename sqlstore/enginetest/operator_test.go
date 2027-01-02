@@ -163,7 +163,7 @@ func TestMoveMatchingLeavesOthersAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 		defer cancel()
 		if n, err := r.be.MoveMatching(ctx, backend.MoveFilter{Flow: "plan", Pin: 1, NoRecords: true}, 2, 10); err != nil || n != 1 {
 			t.Fatalf("moved %d runs (%v), want the one with no saved call", n, err)

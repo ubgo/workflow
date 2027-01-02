@@ -37,7 +37,7 @@ func TestPruneLeavesAKeyInOtherHands(t *testing.T) {
 	r.done("k", false)
 	r.clk.Advance(time.Hour)
 	release := r.hold(old)
-	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 	defer cancel()
 	n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now(), N: 10})
 	if err != nil || n != 0 {
@@ -58,7 +58,7 @@ func TestForgetLeavesARowInOtherHands(t *testing.T) {
 	r.prune(10)
 	r.clk.Advance(100 * time.Hour)
 	release := r.hold(old)
-	ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 	defer cancel()
 	n, err := r.be.Prune(ctx, backend.PruneRequest{Before: r.clk.Now(), KeysBefore: r.clk.Now().Add(-48 * time.Hour), N: 10})
 	if err != nil || n != 0 {

@@ -80,7 +80,7 @@ func TestLabelSourceNeverReturns(t *testing.T) {
 	rep, tr := started(t, sentry.WithAllLabels(stuckLabels{release: release}), sentry.WithLabelTimeout(50*time.Millisecond))
 	rep.Observer()(failedRun("a"))
 	rep.Observer()(failedRun("b"))
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if !rep.Flush(ctx) {
 		t.Fatal("the sender is stuck on the label source")

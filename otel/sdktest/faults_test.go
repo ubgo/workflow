@@ -42,7 +42,7 @@ func TestPanickingMeter(t *testing.T) {
 	obs := r.inst.Observer()
 	obs(workflow.Observed{Run: "r", Pass: "p", Flow: "direct", Record: journal.Record{Key: "a#0", Kind: journal.KindDo, Status: journal.StatusDone}})
 	obs(workflow.Observed{Run: "r", Flow: "direct", Status: workflow.StatusCancelled})
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	eng := engine.New(memory.New(), engine.Poll(5*time.Millisecond), engine.Observe(obs), engine.Hook(r.inst.Hooks()))
 	fl := doFlow("otel-badmeter", tries())

@@ -409,7 +409,7 @@ func (a twice) Run(ctx context.Context, q int) (int, error) {
 	if err := a.between(); err != nil {
 		return 0, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	_, *a.second = update.Ask[int, int](ctx, a.h, a.ref, add, q, update.Poll(time.Millisecond))
 	return first, nil

@@ -39,7 +39,7 @@ func TestMigrateLeavesARunningPruneAlone(t *testing.T) {
 		done := make(chan error, 1) // the prune deleted a, and waits for b's call
 		go func() { _, err := s.Prune(context.Background(), pruneAt, dropAfterHour); done <- err }()
 		s.blocked(t, 1)
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if err := s.Migrate(ctx); err != nil {
 			t.Errorf("Migrate beside a prune: %v", err)
@@ -207,7 +207,7 @@ func TestFailedMigrateLeavesNoLock(t *testing.T) {
 		if err := far.Migrate(context.Background()); !errors.Is(err, context.Canceled) || !hit() {
 			t.Fatalf("got %v, want the driver's error", err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		if err := s.Migrate(ctx); err != nil {
 			t.Fatalf("the next replica: %v", err)

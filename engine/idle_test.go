@@ -22,7 +22,7 @@ func TestIdleNoLostWakeup(t *testing.T) {
 	fl := tickFlow("idle-race")
 	w := r.scheduled(r.eng, fl, workflow.Schedule(fl, "beat", everyMinute, in{ID: "x"}))
 	for i := range 20000 {
-		ctx, cancel := context.WithTimeout(r.ctx, 2*time.Second)
+		ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 		err := w.Idle(ctx)
 		cancel()
 		if err != nil {

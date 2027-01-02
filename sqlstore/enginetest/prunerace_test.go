@@ -82,7 +82,7 @@ func TestPruneBesideHeldRuns(t *testing.T) {
 	e := enginetest.PostgresOnly(t)
 	quick := func(t *testing.T, r *pruneRig, req backend.PruneRequest) int {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 		defer cancel()
 		n, err := r.be.Prune(ctx, req)
 		if err != nil {

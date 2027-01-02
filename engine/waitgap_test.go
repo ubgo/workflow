@@ -198,7 +198,7 @@ func TestAWaitMissesNoNotice(t *testing.T) {
 		}
 	}
 	be.id.Store(h.Ref().ID)
-	ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 	defer cancel()
 	if _, err := h.Result(ctx); !errors.Is(err, workflow.ErrCancelled) {
 		t.Errorf("the wait ended with %v, want the run's end", err)

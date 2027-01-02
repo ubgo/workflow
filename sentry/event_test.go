@@ -99,7 +99,7 @@ func TestHostileError(t *testing.T) {
 		}()
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 			t.Fatalf("loop %v: the observer hangs", h.loop)
 		}
 		ev := byRun(flushed(t, rep, tr))

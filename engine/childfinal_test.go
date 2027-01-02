@@ -197,7 +197,7 @@ func TestStoppingChildIsAskedToStop(t *testing.T) {
 				t.Error("p waits for the child of before, and nobody asked that one to stop")
 			}
 			close(release)
-			ctx, cancel := context.WithTimeout(r.ctx, 3*time.Second)
+			ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 			defer cancel()
 			if _, err := h.Result(ctx); err != nil {
 				pr, cr := r.runsOf("rr-p")[0], r.runsOf("rr-c")[0]

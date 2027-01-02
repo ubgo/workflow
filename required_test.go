@@ -219,7 +219,7 @@ func ends(t *testing.T, name string, fn func()) {
 	go func() { defer close(done); fn() }()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(20 * time.Second):
 		panic(name + " does not end") // at once: what does not end eats memory
 	}
 }

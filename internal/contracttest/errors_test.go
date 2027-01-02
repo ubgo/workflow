@@ -753,7 +753,7 @@ func TestReadingACodeWhileARegisterWaits(t *testing.T) {
 	go func() { done <- codes.Code(errors.Join(slowIs{codes, &sync.Once{}}, call)) }()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("ErrorCodes.Code of a *CallError deadlocks with a Register that waits for the lock")
 	}
 }

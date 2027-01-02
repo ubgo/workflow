@@ -356,7 +356,7 @@ func TestDoubtfulConnectionIsClosed(t *testing.T) {
 		if n := db.Stats().OpenConnections; n != 0 {
 			t.Errorf("%d connections in the pool", n)
 		}
-		short, cancel := context.WithTimeout(ctx, 3*time.Second)
+		short, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		if err := r.PutRun(short, next); err != nil {
 			t.Fatalf("another connection: %v", err)

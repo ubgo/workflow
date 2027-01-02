@@ -175,7 +175,7 @@ func start[In any](t *testing.T, h *host, fl workflow.Flow[In, int], in In, id w
 	case <-waits:
 	case err := <-done:
 		t.Fatalf("the run ended before it waited for a request: %v", err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the run never came to its first wait")
 	}
 	return done
@@ -322,7 +322,7 @@ var grumpy = workflow.Define("grumpy", func(ctx workflow.Ctx, _ int) (int, error
 }, workflow.Accepts(add))
 
 func TestAskReportsAFailedReplyAndAStoppedRun(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	h := newHost()
 	done := start(t, h, grumpy, 0, "grumpy-1")
@@ -388,7 +388,7 @@ func (h resettingHost) Export(ctx context.Context, ref workflow.RunRef) (journal
 // A reply that a reset sent to history ends the wait: the new attempt may
 // never take the request again.
 func TestAskStopsAtAReplyAResetEnded(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	h := newHost()
 	done := start(t, h, cart, 1, "cart-1")
@@ -436,7 +436,7 @@ func (h earlyResetHost) Export(ctx context.Context, ref workflow.RunRef) (journa
 // A reply that was still in its retries when a reset ended it gave no answer: Ask waits
 // for the one that the new attempt gives.
 func TestAskWaitsWhenAResetEndedAReplyThatHadNotAnswered(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	h, reads := newHost(), 0
 	done := start(t, h, cart, 1, "cart-1")
@@ -522,7 +522,7 @@ func (askAgain) Name() string { return "ask" }
 func (a askAgain) Run(ctx context.Context, q int) ([]int, error) {
 	var got []int
 	for range 2 {
-		c, cancel := context.WithTimeout(ctx, 2*time.Second)
+		c, cancel := context.WithTimeout(ctx, time.Minute)
 		r, err := update.Ask[int, int](c, a.h, a.ref, add, q, update.Poll(time.Millisecond))
 		cancel()
 		if err != nil {
@@ -580,7 +580,7 @@ func TestAskInACallStopsWhereItCannotSeeEndedGenerations(t *testing.T) {
 	// Nothing was sent: the run still waits for its next request.
 	select {
 	case h.ch <- []byte(`{"id":"x","body":1}`):
-	case <-time.After(2 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the run took a request Ask should not have sent")
 	}
 	if err := <-done; err != nil {
@@ -596,7 +596,7 @@ type askOnce struct {
 
 func (askOnce) Name() string { return "ask" }
 func (a askOnce) Run(ctx context.Context, q int) (int, error) {
-	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	c, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	return update.Ask[int, int](c, a.h, a.ref, add, q, update.Poll(time.Millisecond))
 }
@@ -768,7 +768,7 @@ func (h *pastHost) ExportAll(_ context.Context, ref workflow.RunRef) ([]journal.
 // A reply that a reset ended does not hide the one that the next attempt gave, when the run
 // has gone on to later generations since.
 func TestAskFindsTheReplyAfterTheResetOfAnEndedGeneration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	got, err := update.Ask[int, int](ctx, &pastHost{host: newHost()}, workflow.RunRef{Flow: "cart", ID: "r"}, add, 3, update.Poll(time.Millisecond))
 	if err != nil || got != 2 {

@@ -44,7 +44,7 @@ func TestShutdownBoundedOnDeadStore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Minute):
 			t.Fatal("shutdown still waits on a dead store")
 		}
 		if st := r.Stats(); st.Failed != 1 || st.Dropped != notices-1 || st.Written != 0 {

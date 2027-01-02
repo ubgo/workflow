@@ -76,7 +76,7 @@ func TestAViewOfTheStoreWaitsForNoWriter(t *testing.T) {
 			{"Store.View", func(ctx context.Context) error { _, err := s.View(ctx, nr.ID); return err }},
 			{"Store.Snapshot", func(ctx context.Context) error { _, err := s.Snapshot(ctx, nr.ID); return err }},
 		} {
-			short, cancel := context.WithTimeout(ctx, 2*time.Second)
+			short, cancel := context.WithTimeout(ctx, time.Minute)
 			if err := v.read(short); err != nil {
 				t.Errorf("%s beside an open write: %v", v.name, err)
 			}

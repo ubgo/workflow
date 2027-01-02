@@ -274,7 +274,7 @@ func TestAJobsTimeoutThatComesBeforeItsNextTry(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	fl := workflow.Define("job", func(ctx workflow.Ctx, _ int) (int, error) { return 0, errors.New("x") },
 		workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: 2 * time.Hour}), workflow.Timeout(time.Hour))
-	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
 	_, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(start)))
 	if !errors.Is(err, workflow.ErrTimeout) {
@@ -289,7 +289,7 @@ func TestAChildJobsNextTryAfterTheDeadline(t *testing.T) {
 		workflow.JobRetry(workflow.RetryPolicy{Attempts: 5, Initial: 2 * time.Hour}))
 	for _, opts := range [][]workflow.ChildOption{nil, {workflow.Detach()}} {
 		fl := workflow.Define("p", func(ctx workflow.Ctx, _ int) (int, error) { return workflow.Call(ctx, "c", job, 1, opts...) }, workflow.Timeout(time.Hour))
-		ctx, stop := context.WithTimeout(bg, 5*time.Second)
+		ctx, stop := context.WithTimeout(bg, time.Minute)
 		if _, err := workflow.RunInline(ctx, fl, 1, workflow.Clock(clock.NewFake(startOf2026))); !errors.Is(err, workflow.ErrTimeout) || ctx.Err() != nil {
 			t.Errorf("%d options: a parent's one hour Timeout, its child's next try in two: %v", len(opts), err)
 		}

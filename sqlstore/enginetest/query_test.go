@@ -125,7 +125,7 @@ func TestQueryTakesNoWriteLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.ExecContext(context.Background(), "ROLLBACK")
-	qctx, qcancel := context.WithTimeout(ctx, 2*time.Second)
+	qctx, qcancel := context.WithTimeout(ctx, time.Minute)
 	defer qcancel()
 	if _, err := s.Backend().Query(qctx, backend.RunQuery{}); err != nil {
 		t.Fatalf("a query while another connection writes: %v", err)

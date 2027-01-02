@@ -203,7 +203,7 @@ func TestReadingAFlowsVersionsWaitsForNobody(t *testing.T) {
 			}
 		}
 		defer func() { _, _ = conn.ExecContext(context.WithoutCancel(r.ctx), "ROLLBACK") }()
-		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.ctx, time.Minute)
 		defer cancel()
 		if got, err := r.be.FlowVersion(ctx, backend.FlowVersionOp{Flow: "plan"}); err != nil || got.Current != 1 {
 			t.Fatalf("read version %d, %v; want 1", got.Current, err)

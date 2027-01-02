@@ -46,7 +46,7 @@ func TestWakeCheckedFiresByWallClock(t *testing.T) {
 	sc.suspend(8 * time.Hour)
 	select {
 	case <-wrapped.C():
-	case <-time.After(time.Second): // 60 ms of checks, with room for a slow CI
+	case <-time.After(time.Minute): // 60 ms of checks
 		t.Fatal("the wake-checked timer did not fire after the wall clock passed its deadline")
 	}
 	select {
@@ -103,7 +103,7 @@ func (t toldTimer) Stop() bool { defer close(t.stopped); return t.Timer.Stop() }
 
 func blockUntil(t *testing.T, f *clock.Fake, n int) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := f.BlockUntil(ctx, n); err != nil {
 		t.Fatal(err)

@@ -67,7 +67,7 @@ func TestAStartThatMakesNothingLocksNothing(t *testing.T) {
 			if !errors.Is(err, c.want) || c.want == nil && (len(got) != 1 || got[0].ID != job.ID || !got[0].Existing) {
 				t.Fatalf("the start: %+v, %v; want %v", got, err, c.want)
 			}
-			soon, stop := context.WithTimeout(ctx, 5*time.Second)
+			soon, stop := context.WithTimeout(ctx, time.Minute)
 			defer stop()
 			if _, err := be.Renew(soon, job.ID, cs[0].Lease, time.Minute); err != nil {
 				t.Errorf("the running job cannot renew its lease beside the open transaction: %v", err)

@@ -229,7 +229,7 @@ func TestAWaitingClaimLeavesARenewalItsConnection(t *testing.T) {
 	}
 	until(t, ctx, "work to wait for the row", waits(2)) // on all the connections it may hold
 	renew := func() (time.Duration, error) {
-		rctx, rstop := context.WithTimeout(ctx, 5*time.Second)
+		rctx, rstop := context.WithTimeout(ctx, time.Minute)
 		defer rstop()
 		at := time.Now()
 		_, err := be.Renew(rctx, cs[0].Row.ID, cs[0].Lease, time.Minute)

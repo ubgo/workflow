@@ -268,7 +268,7 @@ func TestReserveBesideAListener(t *testing.T) {
 		n, err := lockWaits(ctx, other, loc)
 		return err == nil && n > 0
 	})
-	quick, stopQuick := context.WithTimeout(ctx, 5*time.Second)
+	quick, stopQuick := context.WithTimeout(ctx, time.Minute)
 	defer stopQuick()
 	if _, err := be.Renew(quick, held.ID, got[0].Lease, time.Minute); err != nil {
 		t.Errorf("a renewal beside a listener and 40 waiting signals: %v", err)

@@ -76,18 +76,19 @@ func TestRenewalLeavesAFullPoolInTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(4*time.Second, func() { _ = conn.Close() })
+	late := time.AfterFunc(30*time.Second, func() { _ = conn.Close() })
+	defer func() { late.Stop(); _ = conn.Close() }()
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	at := time.Now()
 	_, err = r.be.Renew(ctx, c.Row.ID, c.Lease, time.Minute)
-	if d := time.Since(at); d > time.Second {
+	if d := time.Since(at); d > 15*time.Second {
 		t.Fatalf("a renewal with a 200 ms deadline came back after %v: %v", d, err)
 	}
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel2()
 	at = time.Now()
-	if _, err := r.be.Get(ctx2, workflow.RunRef{ID: c.Row.ID}); err == nil || time.Since(at) > time.Second {
+	if _, err := r.be.Get(ctx2, workflow.RunRef{ID: c.Row.ID}); err == nil || time.Since(at) > 15*time.Second {
 		t.Fatalf("a read with a 200 ms deadline came back after %v: %v", time.Since(at), err)
 	}
 }

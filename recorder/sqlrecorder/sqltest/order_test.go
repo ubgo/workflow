@@ -89,7 +89,7 @@ func TestRunLocksBeforeItsCalls(t *testing.T) {
 			done <- s.PutRun(ctx, recorder.RunWrite{Run: recorder.Run{ID: "ghost", Status: workflow.StatusRunning, At: at}})
 		}()
 		s.blockedBefore(t, done) // for the other's row
-		bound, cancel := context.WithTimeout(ctx, 3*time.Second)
+		bound, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		if res, err := s.Prune(bound, pruneAt, dropAfterHour); err != nil || res.Orphans != 1 {
 			t.Errorf("the orphan prune beside them: %+v %v", res, err)

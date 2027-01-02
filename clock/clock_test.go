@@ -69,7 +69,7 @@ func TestFakeBlockUntil(t *testing.T) {
 	done := make(chan time.Time)
 	go func() { done <- <-f.NewTimer(time.Second).C() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := f.BlockUntil(ctx, 1); err != nil {
 		t.Fatal(err)

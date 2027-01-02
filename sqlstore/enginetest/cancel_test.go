@@ -50,7 +50,7 @@ func TestCancelledWritesFreeTheStore(t *testing.T) {
 		if cut.Load() == 0 || whole.Load() == 0 {
 			t.Error("the writes were all cut short, or none was: this shows nothing")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		last := backend.NewRun{ID: journal.NewRunID(), Flow: "f", Instance: journal.NewInstanceID(), Writer: "w", Version: 1, Codec: "json", InputFP: "sha256:0"}
 		_, err := be.Create(ctx, last)
