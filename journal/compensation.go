@@ -86,14 +86,19 @@ func (r Record) requestName() string {
 // whatever became of that. The child that it is may have done so since, when it went on
 // alone, and then nobody knows here. It settles an older one that nobody knows about when it
 // is the same request of the same action under the same key (requestName, SpeaksForKey): else
-// both may have given the effect back, and both are listed.
+// both may have given the effect back, and both are listed. One that was refused is listed
+// too when an older attempt had its refund (repeatsRefund).
 func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 	var out []compensation
-	no := declinedKeys{}
-	for _, s := range v.stretches() {
+	no, all := declinedKeys{}, v.stretches()
+	var unlinked map[string]int // read once a refused one asks
+	for _, s := range all {
 		no.add(s)
 		for _, r := range s.Records {
-			if !r.mayHaveUndone(s, no) || !count(r, s) {
+			if unlinked == nil && r.Compensates != "" && r.Declined() {
+				unlinked = doneWithoutLink(all)
+			}
+			if !r.mayHaveUndone(s, no) && !r.repeatsRefund(s, unlinked) || !count(r, s) {
 				continue
 			}
 			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation,
@@ -119,6 +124,32 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 			out[i].firstSeq = min(out[i].firstSeq, r.Seq)
 			if !r.Started.IsZero() && r.Started.Before(out[i].first) {
 				out[i].first = r.Started
+			}
+		}
+	}
+	return out
+}
+
+// repeatsRefund reports whether Do r of stretch s, which was refused, asked for a refund again
+// that an older attempt had got by code without the link: the same action sent the same key.
+// The provider may have said no because the money is back, so nobody knows whether what r
+// Compensates was given back. The older try stays work of the run all the same.
+func (r Record) repeatsRefund(s Stretch, unlinked map[string]int) bool {
+	if r.Kind != KindDo || !r.triesToUndo() || !r.hasMatchedKey() || !r.Declined() {
+		return false
+	}
+	first, ok := unlinked[s.effectKey(r)]
+	return ok && first < s.Attempt
+}
+
+// doneWithoutLink are the effects (effectKey) of the Do calls that are done and have no link,
+// each with the first attempt that did it.
+func doneWithoutLink(all []Stretch) map[string]int {
+	out := map[string]int{}
+	for _, s := range all { // the newest first
+		for _, r := range s.Records {
+			if r.Kind == KindDo && r.Compensates == "" && r.Status == StatusDone && r.hasMatchedKey() && !r.hasNoEffect() {
+				out[s.effectKey(r)] = s.Attempt
 			}
 		}
 	}

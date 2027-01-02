@@ -241,6 +241,8 @@ type runPlanner struct {
 	placed []placedEffects
 	marks  []int64      // resetMarks, once resets is there
 	resets map[int]bool // takesReset for the calls after that many marks
+
+	refused map[string][]callRecord // the linked calls that gave nothing back, by request and action, the newest first; nil: see sameAsRefund
 }
 
 // walk plans one run: its own Do effects and, at the place of the Call or

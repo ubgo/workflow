@@ -100,9 +100,13 @@ func (w *runPlanner) refuseEffect(r callRecord, covered compensation, why, out s
 		}
 		out = run.wayOut(out)
 	}
-	out = w.sameAsRefund(r) + out
+	same, _ := w.sameAsRefund(r)
+	out = same + out
 	if refused := w.refusedOf(r); covered.by != "" && refused != "" {
-		covered.by = refused + covered.by
+		if covered.by == refused {
+			covered.by = "an older try of it"
+		}
+		covered.by = refused + " was refused, and " + covered.by
 	}
 	w.refuse(w.path(r.name), r.Action, covered, why, out)
 	return nil
@@ -289,6 +293,9 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 	case len(r.Input) == 0 || len(r.Output) == 0:
 		return w.refuseEffect(r, covered, r.Action+": its saved input or result is no longer kept", w.byHand())
 	default:
+		if _, doubt := w.sameAsRefund(r); doubt {
+			return w.refuseEffect(r, covered, r.Action+", finished", w.byHand())
+		}
 		w.placed = append(w.placed, placedEffects{seq: r.Seq, effects: []effect{w.effectOf(r)}})
 	}
 	return nil
@@ -351,12 +358,12 @@ func (w *runPlanner) resetMarks() []int64 {
 	return out // w.calls are in this order
 }
 
-// refusedOf says which compensation in the run's own flow was refused for effect r, ""
+// refusedOf names the compensation in the run's own flow that was refused for effect r, ""
 // when none was: who looks at the provider wants to know what was tried.
 func (w *runPlanner) refusedOf(r callRecord) string {
 	for _, c := range slices.Backward(w.calls) {
 		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() && !c.OnlyLooks() && !c.gaveBack {
-			return w.path(c.name) + " was refused, and "
+			return w.path(c.name)
 		}
 	}
 	return ""
@@ -365,25 +372,50 @@ func (w *runPlanner) refusedOf(r callRecord) string {
 // sameAsRefund says of effect r, for the way out, that another try of the same request was made
 // to give a call back and gave nothing back, "" when none was. r may be that refund then, sent
 // by code without the link: who passes over r alone has undo give the call back a second time.
-func (w *runPlanner) sameAsRefund(r callRecord) string {
+// doubt says that nobody knows whether that call is back: to undo r then may take the money again.
+// Where tries were made for several calls, one in doubt is named first.
+func (w *runPlanner) sameAsRefund(r callRecord) (says string, doubt bool) {
 	if r.Compensates != "" || r.Request == "" {
-		return ""
+		return "", false
 	}
-	for _, c := range slices.Backward(w.calls) {
-		if c.Request != r.Request || c.Action != r.Action || c.Compensates == "" || c.OnlyLooks() || c.gaveBack {
+	if w.refused == nil {
+		w.refused = map[string][]callRecord{}
+		for _, c := range slices.Backward(w.calls) {
+			if c.Compensates != "" && c.Request != "" && !c.OnlyLooks() && !c.gaveBack {
+				id := c.Request + "\x00" + c.Action
+				w.refused[id] = append(w.refused[id], c)
+			}
+		}
+	}
+	for _, c := range w.refused[r.Request+"\x00"+r.Action] {
+		of, ok := w.linkedTo(c)
+		if !ok {
 			continue
 		}
-		i := slices.IndexFunc(w.calls, func(o callRecord) bool {
-			return o.Key == c.Compensates && o.instance == c.instance && o.oldAttempt == c.oldAttempt
-		})
-		if i < 0 {
-			continue
+		if doubt = of.compensation.state == journal.UndoneUnknown; says == "" || doubt {
+			paid := w.path(of.name)
+			says = w.path(c.name) + " asked for the same to give back " + paid + ", and gave nothing back: if this one did, pass its name and " +
+				paid + " to undo.Skip, or " + paid + " is given back twice; if not, "
 		}
-		paid := w.path(w.calls[i].name)
-		return w.path(c.name) + " asked for the same to give back " + paid + ", and gave nothing back: if this one did, pass its name and " +
-			paid + " to undo.Skip, or " + paid + " is given back twice; if not, "
+		if doubt {
+			break
+		}
 	}
-	return ""
+	return says, doubt
+}
+
+// linkedTo is the call that c Compensates. A reset keeps what came before its place, and the
+// next attempt has it then: so it is the one of c's own attempt, or of the first one after it.
+func (w *runPlanner) linkedTo(c callRecord) (callRecord, bool) {
+	attempt := func(r callRecord) int { return cmp.Or(r.oldAttempt, w.view.Attempt) }
+	var of callRecord
+	found := false
+	for _, o := range w.calls {
+		if o.Key == c.Compensates && o.instance == c.instance && attempt(o) >= attempt(c) && (!found || attempt(o) < attempt(of)) {
+			of, found = o, true
+		}
+	}
+	return of, found
 }
 
 // effectOf is the effect of one success. Its ID may never change for a run that

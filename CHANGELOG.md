@@ -567,6 +567,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore/outbox`: the log of a relay says where a panic in code of the app came from, as `stack`.
 - `undo`: a refund that worked without its link, while another try of the same request had the link and was refused, was asked about alone: who named it in `Skip` had the payment given back a second time. The refusal names the payment too, and says that both belong in `Skip`.
 - `journal`: the plan of a reset did not name a charge of an older attempt in a generation of the same number that had begun with another input (`ContinueAsNew`). It names it now, and the docs of `IsPermanent` say that a no in such a generation says nothing of that charge.
+- `journal`, `undo`: a `Do` that is linked to a charge and was refused, after an older attempt did the same refund without the link, counts as a refund that may have worked. `undo` asks about the charge too and does not undo the older refund by itself: where that refund has an `Undo`, a person is asked about both now, and before both were undone without a question. A reset does not go back over the charge. The attempt after a reset has to ask for that refund again, which goes out under the key it had, or the run stops as unsettled.
 
 ## [0.3.0, every module] - not released yet
 
