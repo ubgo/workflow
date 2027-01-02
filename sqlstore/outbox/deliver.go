@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -208,7 +209,7 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	sctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
 	var ref workflow.RunRef
-	err = guard("the start", func() (err error) {
+	err = r.guard("the start", func() (err error) {
 		ref, err = r.routes[e.flow].start(seal.WithRun(sctx, string(e.run())), r.host, e.input, opts)
 		return err
 	})
@@ -227,7 +228,7 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 	}
 	ictx, stop := context.WithTimeout(ctx, r.timeout) // its own: the start may have used up the other
 	defer stop()
-	ierr := guard("the read of the run", func() error {
+	ierr := r.guard("the read of the run", func() error {
 		_, err := r.host.Info(ictx, workflow.RunRef{Flow: e.flow, ID: e.run()})
 		return err
 	})
@@ -251,20 +252,33 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 // On the goroutine of a relay it would end the process with all its workers, and again
 // after each restart, since nothing about the entry would be saved. The call has a
 // goroutine of its own and guard waits for it: code that ends its goroutine
-// (runtime.Goexit) would end the relay without a word, and that is an error too.
-func guard(what string, call func() error) error {
+// (runtime.Goexit) would end the relay without a word, and that is an error too. Where a
+// panic came from is in the log alone, since the error is saved with the entry.
+func (r *Relay) guard(what string, call func() error) error {
 	ended := make(chan error, 1)
 	go func() {
 		err := fmt.Errorf("outbox: %s ended its goroutine (runtime.Goexit)", what)
+		defer func() { ended <- err }()
 		defer func() {
 			if v := recover(); v != nil {
 				err = fmt.Errorf("outbox: %s panicked: %v", what, v)
+				r.o.log.Error("outbox: code of the app panicked", "error", err, "stack", string(stackOf(v)))
 			}
-			ended <- err
 		}()
 		err = call()
 	}()
 	return <-ended
+}
+
+// stackOf is where the panic v came from, for the function that recovered it. The engine
+// raises a panic of an interceptor again at its caller, as a value that knows its own stack.
+func stackOf(v any) (stack []byte) {
+	stack = debug.Stack()
+	defer func() { _ = recover() }() // v may be the app's
+	if s, ok := v.(interface{ Stack() []byte }); ok {
+		stack = s.Stack()
+	}
+	return stack
 }
 
 // deliver starts the run of each entry and returns how many are done, and whether it
@@ -363,7 +377,7 @@ func (r *Relay) drop(ctx context.Context, e *entry, cause error) {
 // tell calls a function of the app about an entry whose end is saved. One that does not
 // return, since it panics, is logged and changes nothing.
 func (r *Relay) tell(ctx context.Context, name string, fn func(context.Context, DeadEntry, error), e DeadEntry, cause error) {
-	err := guard(name, func() error { fn(context.WithoutCancel(ctx), e, cause); return nil })
+	err := r.guard(name, func() error { fn(context.WithoutCancel(ctx), e, cause); return nil })
 	if err != nil {
 		r.o.log.Error("outbox: a function of the app did not return", "entry", e.ID, "flow", e.Flow, "error", err)
 	}

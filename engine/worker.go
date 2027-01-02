@@ -202,8 +202,8 @@ var errDrained = errors.New("engine: the worker drained")
 // the running ones finish or come to a wait, and returns when none is left. Start
 // then returns nil. Wait for that too before you close the database: Start still
 // takes the worker off the list of the living, and one that could not stays on it for
-// a while. It also waits until the backend's Notifier has returned, and gives
-// both up after about five seconds.
+// a while. For the engine's last worker it also waits until the backend's Notifier has
+// returned. It gives both up after about five seconds.
 //
 // Call it at a deploy, with a ctx that ends a little before the platform kills the
 // process. When ctx ends first, the passes still running are stopped, their runs are given

@@ -20,8 +20,8 @@ import (
 // versions of the runs that wait. When ctx ends, running passes are stopped, and each run is
 // given back for another worker as soon as its calls returned; use Drain to let them finish. A
 // claim that is on its way has five seconds to answer, and the runs it took are given back.
-// Start returns after the backend's Notifier has, or after another five seconds when that one
-// hangs. An error of the backend while it works is logged and tried again.
+// The last worker of an engine to stop returns after the backend's Notifier has, or after
+// another five seconds when that one hangs. An error of the backend while it works is logged and tried again.
 //
 // It refuses to begin with ErrMisuse on a StartOnly engine or when it was
 // started before, ErrUnsupported when the backend lacks something it needs,
@@ -40,11 +40,8 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	w.mu.Unlock()
 	defer stop(nil)
-	silent := make(chan struct{})
-	go func() { // the backend's notifier, when it has one; ends with ctx
-		defer close(silent)
-		w.listen(ctx)
-	}()
+	deaf := w.e.hear(ctx)
+	defer deaf()
 	defer func() {
 		w.mu.Lock()
 		w.state.ended = true
@@ -59,6 +56,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		w.housekeep(ctx, hk) // before the loop parks, so Idle sees a round that was due
 		busy := w.step(ctx)
 		if ctx.Err() != nil {
+			silent := deaf()
 			w.passes.Wait()
 			w.rounds.Wait()
 			w.leave(ctx, silent)

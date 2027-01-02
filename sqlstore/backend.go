@@ -42,14 +42,19 @@ func (b *Backend) Has(c backend.Capability) bool {
 }
 
 // Listen implements backend.Notifier: it calls wake for each notification until ctx
-// ends. Without WithListener it is ErrInvalid, and Has(CapNotify) is false.
+// ends. Without WithListener it is ErrInvalid, and Has(CapNotify) is false. A PoolListener
+// that would take the last connection of the store's own pool is refused.
 func (b *Backend) Listen(ctx context.Context, wake func()) error {
 	if b.s.listener == nil {
 		return fmt.Errorf("%w: no Listener (WithListener)", ErrInvalid)
 	}
 	if p, ok := b.s.listener.(PoolListener); ok && p.Pool() == b.s.db {
-		b.s.listening.Add(1)
+		held := int(b.s.listening.Add(1))
 		defer b.s.listening.Add(-1)
+		if open := b.s.db.Stats().MaxOpenConnections; open > 0 && held >= open {
+			return fmt.Errorf("sqlstore: the pool has %d connections (SetMaxOpenConns) and its listeners would hold them all, with none left for work: "+
+				"raise it, or leave out WithListener; workers look for work once a poll until then", open)
+		}
 	}
 	return b.s.listener.Listen(ctx, b.s.WakeChannel(), wake)
 }

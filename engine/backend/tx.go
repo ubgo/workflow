@@ -32,7 +32,9 @@ type Notifier interface {
 	// Listen calls wake each time there may be new work, and returns when ctx
 	// ends. A call too many does no harm. When it returns an error earlier, the
 	// engine logs it and calls Listen again after one Poll. Workers still poll,
-	// so a notification that gets lost costs at most one Poll. The worker's Start
-	// waits for its return at the end, for about five seconds.
+	// so a notification that gets lost costs at most one Poll. An engine calls it once
+	// while it has running workers, however many; a new call may come while the last
+	// one returns. The Start of the last worker waits for its return, for about five
+	// seconds.
 	Listen(ctx context.Context, wake func()) error
 }

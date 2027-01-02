@@ -173,20 +173,56 @@ func (w *waker) notify() {
 // Calling it too often costs one look at the backend each.
 func (e *Engine) Wake() { e.wake.notify() }
 
+// ear is an engine's one listener, which all its running workers share: a listener may hold
+// a connection of the app's pool.
+type ear struct {
+	workers int                // that run
+	stop    context.CancelFunc // ends the listener
+	silent  chan struct{}      // closed when the listener has returned
+}
+
+// hear opens the engine's listener for a worker, unless another one runs and has opened it.
+// The worker calls leave when it stops. The last one ends the listener, and what leave
+// returns is closed when that has returned; for the others it is closed already.
+func (e *Engine) hear(ctx context.Context) (leave func() <-chan struct{}) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ear.workers++; e.ear.workers == 1 {
+		ctx, stop := context.WithCancel(context.WithoutCancel(ctx)) // it may outlive this worker
+		silent := make(chan struct{})
+		e.ear.stop, e.ear.silent = stop, silent
+		go func() {
+			defer close(silent)
+			e.listen(ctx)
+		}()
+	}
+	return sync.OnceValue(func() <-chan struct{} {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.ear.workers--; e.ear.workers > 0 {
+			others := make(chan struct{})
+			close(others)
+			return others
+		}
+		e.ear.stop()
+		return e.ear.silent
+	})
+}
+
 // listen runs the backend's notifier until ctx ends. A failure, a panic
 // included, is logged and Listen is called again after one poll.
-func (w *Worker) listen(ctx context.Context) {
-	n, err := backend.As[backend.Notifier](w.e.be, backend.CapNotify)
+func (e *Engine) listen(ctx context.Context) {
+	n, err := backend.As[backend.Notifier](e.be, backend.CapNotify)
 	if err != nil {
 		return
 	}
 	for ctx.Err() == nil {
-		err := guard("Listen", func() error { return n.Listen(ctx, w.e.Wake) })
+		err := guard("Listen", func() error { return n.Listen(ctx, e.Wake) })
 		if ctx.Err() != nil {
 			return
 		}
-		w.e.logf(slog.LevelWarn, "the backend's notifier stopped; listening again after one poll", "err", err)
-		t := w.e.opt.clock.NewTimer(w.e.opt.poll)
+		e.logf(slog.LevelWarn, "the backend's notifier stopped; listening again after one poll", "err", err)
+		t := e.opt.clock.NewTimer(e.opt.poll)
 		select {
 		case <-ctx.Done():
 		case <-t.C():

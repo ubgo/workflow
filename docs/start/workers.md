@@ -343,7 +343,7 @@ func openPostgres(dsn string, opts ...sqlstore.Option) (*sqlstore.Store, error) 
 The rest is the same. Start as many processes as you like, on any machine. The database's clock decides what is due and when a lease ends, so the machines' clocks need not agree.
 
 - **Pool.** Give each process enough connections, and as many idle ones as open ones. The store keeps a quarter of them for taking runs and renewing leases. `database/sql` keeps only two idle, and a busy worker would log in all the time.
-- **Notify.** A run started or signalled by another process is seen at the next look, up to a second later. The option `sqlstore.WithListener(pgnotify.New(db))` wakes the workers at once. [`pgnotify`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgnotify) is a module of its own, so `go get` it too. It needs the pgx driver, holds one connection, and does not work behind a pooler in transaction mode.
+- **Notify.** A run started or signalled by another process is seen at the next look, up to a second later. The option `sqlstore.WithListener(pgnotify.New(db))` wakes the workers at once. [`pgnotify`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/pgnotify) is a module of its own, so `go get` it too. It needs the pgx driver, holds one connection for each [`Engine`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine) with running workers, however many they are, and does not work behind a pooler in transaction mode.
 
 ## Which one
 

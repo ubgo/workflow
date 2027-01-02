@@ -273,8 +273,9 @@ func (w *Worker) beat(ctx context.Context) {
 const leaveWithin = 5 * time.Second
 
 // leave ends the worker's use of the backend, once its passes ended: it takes the worker
-// off the list of the living, and waits until the notifier has returned, which closes
-// silent. Start returns next, and the app may then close the database.
+// off the list of the living, and waits for silent: the last worker of the engine waits
+// until the notifier has returned. Start returns next. When all have, the app may close the
+// database.
 func (w *Worker) leave(ctx context.Context, silent <-chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaveWithin)
 	defer cancel()

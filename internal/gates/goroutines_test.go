@@ -17,8 +17,9 @@ var goroutines = map[string]int{
 	"clock/wake.go":               1, // looks at the clock alone
 	"engine/guard.go":             1, // apart raises it at the caller
 	"engine/housekeep.go":         1, // lives
+	"engine/idle.go":              1, // guard
 	"engine/lease.go":             2, // lives; guard
-	"engine/loop.go":              2, // guard; lives
+	"engine/loop.go":              1, // lives
 	"engine/pass.go":              1, // runs no code of the app
 	"engine/schedule.go":          1, // guard
 	"inline_pass.go":              1, // runs no code of the app

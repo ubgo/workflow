@@ -36,7 +36,7 @@
 //	Long texts and big writes             bigwrite longtexts toobig
 //	What a statement reads, and its plan  plans planscale serialplans query statuslist endedthings
 //	                                      measure storereads
-//	Options of the store                  storeoptions nearprefix
+//	Options of the store                  storeoptions nearprefix poolear
 //	Helpers, and their own tests          engines filelist faults helpers locks provider proxy rig runs
 //	                                      workers
 //

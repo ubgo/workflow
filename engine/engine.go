@@ -38,8 +38,9 @@ type Engine struct {
 	// A test of Idle puts its own here.
 	rest func(time.Duration) <-chan time.Time
 	mu   sync.Mutex
-	// workers are the engine's workers, for Idle; mu guards them.
+	// workers are the engine's workers, for Idle; mu guards them, and ear.
 	workers []*Worker
+	ear     ear
 	// unopened are the lines of Info about a progress that does not open.
 	unopened seldom
 }

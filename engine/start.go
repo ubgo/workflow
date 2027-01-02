@@ -457,7 +457,8 @@ func (e *Engine) intercepted(
 	}
 	once.Do(func() {
 		ref = workflow.RunRef{Flow: req.Flow}
-		err = fmt.Errorf("%w: a StartInterceptor returned no run and no error without calling next for a start of %s: to refuse it, return an error", workflow.ErrMisuse, req.Flow)
+		err = fmt.Errorf("%w: a StartInterceptor returned no run and no error without calling next for a start of %s: to refuse it, return an error",
+			workflow.ErrMisuse, req.Flow)
 	})
 	return ref, err
 }

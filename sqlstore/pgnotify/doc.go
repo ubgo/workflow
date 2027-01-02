@@ -25,7 +25,8 @@
 //     another driver Listen returns ErrDriver. Notify works on any Postgres
 //     driver.
 //   - One connection of the pool for as long as it runs. Give the pool one
-//     more than the rest of the app takes. The connection is closed when
+//     more than the rest of the app takes. Through sqlstore that is one for
+//     each engine, however many workers it has. The connection is closed when
 //     Listen ends, and no other query ever gets it.
 //   - A direct connection to Postgres. LISTEN does not work through PgBouncer
 //     in transaction or statement mode.
