@@ -100,6 +100,7 @@ var historyReaders = map[string]string{
 	"journal/compensation.go sameWork":      "a later attempt is never pruned before an older one that shares its work (isNeededByOlder)",
 	"journal/stands.go hasTriedToUndo":      "a later attempt is never pruned before an older one that shares its work (isNeededByOlder)",
 	"journal/forward.go owed":               "no attempt comes after a line that gave something back",
+	"journal/childstart.go hasLink":         "no attempt comes after a line that gave something back",
 	"journal/stands.go linkedChildren":      "no attempt comes after a line that gave something back",
 	"journal/stands.go callsOf":             "no attempt comes after a line that gave something back",
 	"journal/stands.go CompensatingCalls":   "no attempt comes after a line that gave something back",

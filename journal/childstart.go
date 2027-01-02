@@ -62,7 +62,7 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 	call := parent.Calls[at.Key]
 	link := *req.Parent
 	link.Undoing = parent.givesBack() || call != nil && call.Record.Compensates != "" ||
-		st != nil && parent.view().linkedChildren()[childAsked{st.Run, link.Identity}] // also when the code forgot the link since
+		st != nil && parent.hasLink() && parent.view().linkedChildren()[childAsked{st.Run, link.Identity}] // also when the code forgot the link since
 	req.Parent = &link
 	c := &childStart{tx: tx, req: req, parent: parent, at: at, st: st}
 	repeat := c.startedHere() || c.answered()
@@ -81,6 +81,19 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 		}
 	}
 	return c, nil
+}
+
+// hasLink reports whether any kept call of the run has a link (Record.Compensates). It is asked
+// first at the start of each child of a Spawn, which may be thousands: a view would copy the run.
+func (st *RunState) hasLink() bool {
+	for _, c := range st.Calls {
+		if c.Record.Compensates != "" {
+			return true
+		}
+	}
+	return slices.ContainsFunc(st.Past, func(p *PastState) bool {
+		return slices.ContainsFunc(p.Records, func(c *Stored) bool { return c.Record.Compensates != "" })
+	})
 }
 
 // link gives the child's end its place at the call that starts it. An error
