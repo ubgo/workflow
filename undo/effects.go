@@ -284,7 +284,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		return w.refuseEffect(r, covered, why, w.byHand())
 	case w.skip[path]:
 	case w.byName[r.Action] == nil:
-		return w.refuseEffect(r, covered, r.Action+", finished", "pass its undo action, or "+w.byHand())
+		return w.refuseEffect(r, covered, r.Action+", finished", "pass its undo action, or give it back by hand and pass its name to undo.Skip. "+w.notAgain())
 	case len(r.Input) == 0 || len(r.Output) == 0:
 		return w.refuseEffect(r, covered, r.Action+": its saved input or result is no longer kept", w.byHand())
 	default:

@@ -93,7 +93,13 @@ func (w *runPlanner) childRuns() []*childRun {
 	for _, s := range w.view.Past {
 		add(s, max(s.Attempt, 1))
 	}
-	add(journal.Stretch{Children: w.view.Children, Instance: w.view.Instance, Attempt: w.view.Attempt, Generation: w.view.Generation, Declines: w.view.Declines}, 0)
+	add(journal.Stretch{
+		Generation: w.view.Generation,
+		Attempt:    w.view.Attempt,
+		Instance:   w.view.Instance,
+		Children:   w.view.Children,
+		Declines:   w.view.Declines,
+	}, 0)
 	return out
 }
 

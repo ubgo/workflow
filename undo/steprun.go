@@ -178,7 +178,7 @@ func (s undoRunState) wayOut(out string) string {
 	case stuck != "":
 		return "an undo of it began, and " + stuck
 	case s.began:
-		return "an undo of it began, and nobody knows whether that gave it back: " + out
+		return "an undo of it began, and nobody knows whether that gave it back, so ask the provider first: " + out
 	}
 	return out
 }

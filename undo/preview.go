@@ -85,7 +85,14 @@ func Plan(ctx context.Context, store journal.InlineStore, target workflow.RunID,
 		if err != nil {
 			return Preview{}, err
 		}
-		out.Effects = append(out.Effects, PlannedEffect{Key: e.Path, Action: e.Action, Undo: e.undoRun(), Undone: run.undone, Began: run.began && !run.undone, Stuck: run.stuck()})
+		out.Effects = append(out.Effects, PlannedEffect{
+			Key:    e.Path,
+			Action: e.Action,
+			Undo:   e.undoRun(),
+			Undone: run.undone,
+			Began:  run.began && !run.undone,
+			Stuck:  run.stuck(),
+		})
 	}
 	return out, notCovered
 }
