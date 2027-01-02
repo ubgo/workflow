@@ -156,6 +156,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A child that may have given something back stays a compensation after a reset, also when the code of the run above has lost `workflow.Compensating` meanwhile. `undo` and the plan took it for one, its start did not, so a child whose own code had changed too could send a second refund beside the first.
+- `journal.Standings`: while a refund is at work or waits for its next try, what a child did after the refund began has the word `UndoneUnknown`. It had none, as if the refund could not have seen it.
 - A reset with `DropSignals` takes back an offer that nobody read yet. An answer to one wait, or a signal that an earlier reset had offered, still passed `SinceReached` after it, so the old yes decided the new question.
 - A run that stops as changed since its body panicked or returned an error before a saved call says what the body said, with the stack of the panic. The error only asked for a new version, and the cause was nowhere.
 - The error of `RunInline` for a child that waits under another version of its flow no longer says that the store failed.
