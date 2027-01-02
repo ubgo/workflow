@@ -15,6 +15,8 @@ func TestBesidePlain(t *testing.T) {
 	turns(t, "false", "waits", "^TestWaits$/./^(same|handle|process)$")
 }
 func TestBesideRace(t *testing.T) { turns(t, "true", "waits", "^TestWaits$/./^(same|handle|process)$") }
+func TestCrowdPlain(t *testing.T) { turns(t, "false", "waits", "^TestWaits$/./^crowd$") }
+func TestCrowdRace(t *testing.T)  { turns(t, "true", "waits", "^TestWaits$/./^crowd$") }
 func TestAlonePlain(t *testing.T) { turns(t, "false", "waits", "^TestWaits$/./^none$") }
 func TestAloneRace(t *testing.T)  { turns(t, "true", "waits", "^TestWaits$/./^none$") }
 func TestSeedRace(t *testing.T)   { turns(t, "true", "seedbank", "^TestTooFewOf200BuyersPay$") }

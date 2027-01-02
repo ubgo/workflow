@@ -212,7 +212,8 @@ func begin(t *testing.T, role, path, lock, run string) *process {
 }
 
 // play gives a worker a load, lets the app write beside it, and prints one line. app is none,
-// same (the worker's own *sql.DB), handle (a second one) or process.
+// same (the worker's own *sql.DB), handle (a second one), crowd (20 writers
+// at once on a second one) or process.
 func play(t *testing.T, load, app, lock string) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -279,7 +280,10 @@ func play(t *testing.T, load, app, lock string) {
 	var (
 		took    []time.Duration
 		refused int
+		mu      sync.Mutex
 		say     = func(d time.Duration, no bool) {
+			mu.Lock()
+			defer mu.Unlock()
 			took = append(took, d)
 			if no {
 				refused++
@@ -303,13 +307,22 @@ func play(t *testing.T, load, app, lock string) {
 		over <- nil
 	case "same":
 		go func() { over <- client(ctx, w.db, w.eng, run, stop, say) }()
-	case "handle":
+	case "handle", "crowd":
 		db, err := sql.Open("sqlite", "file:"+path+busy+lock)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		go func() { over <- client(ctx, db, w.eng, run, stop, say) }()
+		writers := 1
+		if app == "crowd" {
+			writers = 20
+		}
+		var all sync.WaitGroup
+		errs := make([]error, writers)
+		for i := range writers {
+			all.Go(func() { errs[i] = client(ctx, db, w.eng, run, stop, say) })
+		}
+		go func() { all.Wait(); over <- errors.Join(errs...) }()
 	case "process":
 		if _, err := far.in.Write([]byte("go\n")); err != nil {
 			t.Fatal(err)
@@ -359,7 +372,10 @@ func TestWaits(t *testing.T) {
 			if strings.HasSuffix(lock, "immediate") && (load == "slots" || load == "two") {
 				continue
 			}
-			for _, app := range []string{"none", "same", "handle", "process"} {
+			for _, app := range []string{"none", "same", "handle", "process", "crowd"} {
+				if app == "crowd" && load != "small" {
+					continue
+				}
 				t.Run(load+"/"+app+"/"+lock[9:], func(t *testing.T) { play(t, load, app, lock) })
 			}
 		}
