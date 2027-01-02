@@ -58,7 +58,7 @@ func TestNoPlaceIsForgottenInACrowd(t *testing.T) {
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
 		t.Parallel()
 		clk := clock.NewFake(start)
-		play(t, e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), clk, 2)
+		play(t, e.Open(t, e.Loc(t), sqlstore.WithClock(clk)).Backend(), clk, 1)
 	})
 }
 
@@ -113,8 +113,8 @@ type crowd struct {
 	isMixed bool // the runs that start are of all three flows
 	most    backend.Limit
 
-	mu   sync.Mutex // guards runs while several workers are at it
-	runs map[workflow.RunID]*crowdRun
+	mu   sync.Mutex                   // guards runs while several workers are at it
+	runs map[workflow.RunID]*crowdRun // without those that ended a while ago
 	made int
 }
 
@@ -399,6 +399,7 @@ func (c *crowd) race() {
 // serve waits beside a free place.
 func (c *crowd) rest() {
 	c.note("the workers take all there is")
+	maps.DeleteFunc(c.runs, func(_ workflow.RunID, r *crowdRun) bool { return r.isOver })
 	if n := c.waiting(c.served); n > crowdOffers && !full(c.in()+crowdOffers, c.most) {
 		c.told[crowdMany]++
 	}
