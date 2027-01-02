@@ -54,10 +54,11 @@ var hostCalls = map[string]hostCall{
 	"journal.Hooks": {noCtx + "; that of Before is the try's, which nobody ends for it", []string{
 		"hook.go before", "hook.go after", "hook.go watchHooks", "engine/notice.go hooksOf",
 	}},
-	"slog.Logger":  {noCtx, []string{"engine/engine.go logf"}},
-	"clock.Clock":  {atOnce, nil},
-	"clock.Timer":  {atOnce, nil},
-	"clock.Setter": {atOnce, nil},
+	"slog.Logger":        {noCtx, []string{"engine/engine.go logf"}},
+	"clock.Clock":        {atOnce, nil},
+	"clock.Timer":        {atOnce, nil},
+	"clock.Setter":       {atOnce, nil},
+	"cron.Schedule.Next": {"its own search: what cron.Parse returns looks a fixed number of years ahead, and no other is given", []string{"define.go Schedule"}},
 
 	// what a pass is given
 	"journal.Journal":           {wrapped, nil},
