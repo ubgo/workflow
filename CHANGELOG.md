@@ -158,7 +158,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
-- `journal`: a run's page keeps its newest 1,000 lines. It grew with each reset and each child that was stopped, and every write of the run saves it again.
+- `journal`: a run's page keeps at least its newest 1,000 lines, and at most 2,000. It grew with each reset and each child that was stopped, and every write of the run saves it again.
 - `engine`: a log line about a panic of the app's code has where it came from, as `stack`. It had only the value of the panic.
 - `RunInline` returns when its ctx has ended and its store or its codec does not answer: each call of them has ten seconds more. It waited for ever, since the save of where the run stands does not end with the ctx.
 - A compensation that could not be sent counts as made again, by a `Call` as by a `Do`. When the time of a refund by `Call` was over and the flow went on, the run stopped as `changed` and said that the code no longer makes the refund, though it did.

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,26 @@ import (
 
 // shopBug is code of the app that panics.
 func shopBug() { panic("a bug of the shop") }
+
+// An observer that ends its goroutine has no panic to show: the line says what it did.
+func TestTheLogSaysThatAnObserverEndedItsGoroutine(t *testing.T) {
+	var hasLeft atomic.Bool
+	r := newRig(t, engine.Observe(func(o journal.Observed) {
+		if o.Status == journal.RunDone && hasLeft.CompareAndSwap(false, true) {
+			runtime.Goexit()
+		}
+	}))
+	var n atomic.Int32
+	fl := plain("leaves", &n)
+	r.worker(r.eng, defs(fl))
+	if _, err := fl.Start(r.ctx, r.eng, in{ID: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	r.eventually("the line is there", func() bool { return strings.Contains(r.log.String(), "an observer panicked") })
+	if log := r.log.String(); !strings.Contains(log, `"panic":"it ended its goroutine`) {
+		t.Errorf("the line does not say what the observer did: %s", log)
+	}
+}
 
 // Each line of the log about a panic of the app's code has the panic's value, and where it
 // came from.

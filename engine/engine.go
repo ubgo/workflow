@@ -122,18 +122,20 @@ func (e *Engine) logf(level slog.Level, msg string, args ...any) {
 
 // withStack is args with the stack of the first panic in it, which reads as its value.
 func withStack(args []any) []any {
+	out := slices.Clone(args)
+	var stack []byte
 	for i, a := range args {
-		stack := stackOf(a)
-		if len(stack) == 0 {
-			continue
+		if stack == nil {
+			stack = stackOf(a)
 		}
-		args = append(slices.Clone(args), "stack", string(stack))
 		if r, isOurs := a.(*raised); isOurs {
-			args[i] = r.v
+			out[i] = r.v
 		}
-		return args
 	}
-	return args
+	if stack != nil { // one that ended its goroutine has none
+		out = append(out, "stack", string(stack))
+	}
+	return out
 }
 
 // bodies are the flow bodies a program registered, by flow and version. It has

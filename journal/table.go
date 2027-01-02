@@ -188,7 +188,8 @@ func (st *RunState) archive(recs []*Stored, children []ChildLink) *PastState {
 	return p
 }
 
-// maxPage is how many lines a run's page keeps, the newest.
+// maxPage is how many lines a run's page keeps at least, the newest. It is cut back to them
+// at twice as many: one write may add thousands, and each cut copies what stays.
 const maxPage = 1000
 
 // pageKey begins the key of each line, before its number.
@@ -197,8 +198,8 @@ const pageKey = "~page#"
 // note writes a line on the run's page: an event no pass ever matches.
 func (st *RunState) note(now time.Time, msg string) { st.noteLine(now, EventLine{Msg: msg}) }
 
-// noteLine is note for a line that a program reads too. A full page drops its oldest
-// line; the numbers of the others stay.
+// noteLine is note for a line that a program reads too. A full page drops its older
+// half; the numbers of the other lines stay.
 func (st *RunState) noteLine(now time.Time, line EventLine) {
 	st.Seq++
 	n := 0
@@ -206,8 +207,8 @@ func (st *RunState) noteLine(now time.Time, line EventLine) {
 		before, _ := strconv.Atoi(strings.TrimPrefix(st.Page[last].Key, pageKey))
 		n = before + 1
 	}
-	if over := len(st.Page) - maxPage + 1; over > 0 {
-		st.Page = slices.Clone(st.Page[over:]) // an older copy of the state may share the array
+	if len(st.Page) >= 2*maxPage {
+		st.Page = slices.Clone(st.Page[len(st.Page)-maxPage+1:]) // an older copy of the state may share the array
 	}
 	st.Page = append(st.Page, Record{
 		Key:     pageKey + strconv.Itoa(n),

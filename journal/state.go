@@ -153,7 +153,7 @@ type StateHistory struct {
 	Attempts  []AttemptEnd `json:"attempts,omitempty"` // the attempts that resets ended, oldest first
 	Past      []*PastState `json:"past,omitempty"`     // what ended attempts and generations left
 	LookAgain time.Time    `json:"lookAgain,omitzero"` // no prune looks at its old generations before then (PruneOld)
-	Page      []Record     `json:"page,omitempty"`     // lines the library wrote for people, the newest 1,000
+	Page      []Record     `json:"page,omitempty"`     // lines the library wrote for people, the newest 1,000 at least
 	// Declines counts how often a key was raised, after a definite no or by
 	// NextKey, by the identity of a request, a child or a body. WithDecline puts
 	// the count into the next key.
