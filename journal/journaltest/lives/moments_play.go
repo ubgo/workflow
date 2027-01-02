@@ -486,6 +486,7 @@ func (m *momentLife) holdTimes(v journal.View) {
 			m.lie("a child that was done in time is not heard", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 		case isLate:
 			m.count[momentMissed]++
+			// On a real clock a slow machine is late too, so only a life in a bubble is held to this.
 			if plan := m.plan[p.item.Round]; !plan.detached && !plan.stubborn && !m.moved && m.unit >= time.Second && p.at.Sub(r.WakeAt) > momentTime*m.unit {
 				m.lie("a child works on for long after its time was over", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 			}
