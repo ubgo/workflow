@@ -66,6 +66,7 @@ type RepairHost struct {
 	Start   func(order workflow.Flow[int, RepairEnd]) (workflow.RunID, error)
 	Release func(defs ...workflow.Definition) error
 	Die     func()
+	Lease   time.Duration        // of a worker
 	Hang    func() time.Duration // nil, or has the calls of the worker hang for so long, and another one works beside it
 	Say     func(run workflow.RunID, s workflow.Signal[int], n int) error
 	Plan    func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error)
@@ -175,7 +176,10 @@ func Repairs(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 		seed, m.takes, m.noes, m.replies, m.trips, m.since, m.acts)
 	if m.host = host(m.at); m.host.Hang != nil {
 		m.acts[0].what = lifeHang
-		m.say("and %s, at %s", lifeHang, m.acts[0].point)
+		if r.Intn(2) == 0 { // at the save of some call of the order
+			m.acts[0].point, m.acts[0].nth = BeforePut, 2+r.Intn(8)
+		}
+		m.say("and %s, at %s, number %d", lifeHang, m.acts[0].point, m.acts[0].nth)
 	}
 	m.play()
 	m.locked(func() { m.isOver = true })
@@ -227,7 +231,7 @@ func (m *repairLife) flow() workflow.Flow[int, RepairEnd] {
 			return end, err
 		}
 		// Each look at the price has another answer. So when a worker whose lease is over could save its own, and go on
-		// with that, a second mail would leave.
+		// with that, a second mail would leave, or the mail that left would be of another price than the one in the history.
 		price, err := workflow.Run(ctx, "quote", func(context.Context) (n int, err error) {
 			m.locked(func() { m.quotes++; n = m.quotes })
 			return n, nil
@@ -235,8 +239,11 @@ func (m *repairLife) flow() workflow.Flow[int, RepairEnd] {
 		if err != nil {
 			return end, err
 		}
-		end.Mail, err = workflow.Do(ctx, "mail", repairAct{m, "mail"}, price, once)
-		return end, err
+		if end.Mail, err = workflow.Do(ctx, "mail", repairAct{m, "mail"}, price, once); err != nil || m.host.Hang == nil {
+			return end, err
+		}
+		// Calls that hung come through by now. What they changed in the history is read after the night.
+		return end, workflow.Sleep(ctx, "night", m.host.Lease*3/2)
 	}, workflow.Accepts(repairYes))
 }
 
@@ -696,7 +703,7 @@ func (m *repairLife) play() {
 		}
 		quiet = 0
 		m.locked(func() {
-			if tick > 150 {
+			if tick > 150 && m.host.Hang == nil || tick > 600 {
 				m.lie("an order comes to no end", "it is %s", v.Status)
 			}
 			isOver = m.fault != ""

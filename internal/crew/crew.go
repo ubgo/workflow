@@ -99,7 +99,7 @@ func (c *Crew) Repairs(at func(lives.InsidePoint)) lives.RepairHost {
 			h, err := order.Start(c.t.Context(), c.eng, 0)
 			return h.Ref().ID, err
 		},
-		Release: c.release, Die: c.die, Say: c.letter, Job: c.job, Hang: c.canHang(),
+		Release: c.release, Die: c.die, Say: c.letter, Job: c.job, Hang: c.canHang(), Lease: c.lease,
 		Plan: func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error) {
 			return c.eng.PlanReset(c.t.Context(), workflow.RunRef{ID: run}, req)
 		},

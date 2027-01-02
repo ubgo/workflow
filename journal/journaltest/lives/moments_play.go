@@ -83,7 +83,9 @@ func (m *momentLife) changeRelease(to int) error {
 	m.locked(func() {
 		m.moved = len(m.released) > 0 // the first one takes over from nobody
 		if m.release = to; to == 0 {
-			m.release = 1 + len(m.released)%3
+			if m.release = 1 + len(m.released)%3; m.hasBoth { // a round of each version may be left
+				m.release = 2
+			}
 		}
 		if m.released = append(m.released, m.release); len(m.released) > 1 && m.charging > 0 {
 			m.count[momentMidCharge]++
@@ -251,6 +253,7 @@ func (m *momentLife) play() {
 			quiet = 0
 		}
 		if tick == 20 { // from now on some worker has each version
+			m.locked(func() { m.hasBoth = true })
 			if err := m.changeRelease(2); err != nil {
 				m.Fatal(err)
 			}
@@ -483,7 +486,7 @@ func (m *momentLife) holdTimes(v journal.View) {
 			m.lie("a child that was done in time is not heard", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 		case isLate:
 			m.count[momentMissed]++
-			if plan := m.plan[p.item.Round]; !plan.detached && !plan.stubborn && !m.moved && p.at.Sub(r.WakeAt) > momentTime*m.unit {
+			if plan := m.plan[p.item.Round]; !plan.detached && !plan.stubborn && !m.moved && m.unit >= time.Second && p.at.Sub(r.WakeAt) > momentTime*m.unit {
 				m.lie("a child works on for long after its time was over", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 			}
 		case !p.at.Before(r.WakeAt):

@@ -168,6 +168,7 @@ type momentLife struct {
 	charging int                 // how many charges are at work
 	shipping map[momentItem]int
 	nextID   int  // of the letters
+	hasBoth  bool // from now on each release has both versions
 	moved    bool // a worker died or a release changed
 	log      []string
 	fault    string
