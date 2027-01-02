@@ -193,8 +193,9 @@ func printDetail(inv *invocation, d detailJSON) error {
 	return nil
 }
 
-// printNotShown says what else belongs to the run: a charge of an older attempt or generation, or of a child, is in no
-// line above, and may stand all the same. Nor is a refund that a run above made of what this one did.
+// printNotShown says what else belongs to the run: a charge of an older attempt or generation,
+// or of a child, is in no line above, and may stand all the same. Nor is a refund that a run
+// above made of what this one did.
 func printNotShown(inv *invocation, d detailJSON) {
 	var parts []string
 	for _, p := range []struct {

@@ -383,17 +383,18 @@ func (o *office) texts(ctx context.Context, url string) (out []text, err error) 
 // asks are the words that send a person to money, or say that some stands.
 var asks = regexp.MustCompile(`by hand|[Gg]ive (it )?back|still stand|stands|new run|look at the provider|charge#0`)
 
-// names are the words that say that it may be back, or who knows: the error and the pages do not read
-// all that came after, so there it is enough to send the reader to undo.Plan. That one is held to saysBack.
+// names are the words that say that it may be back, or who knows: the error and the pages do
+// not read all that came after, so there it is enough to send the reader to undo.Plan. That one
+// is held to saysBack.
 var names = regexp.MustCompile(`refund#0|undo of|undo\.Plan|undo\.Run|given back|gave (it |something |this one )?back|may be back|undo of it began`)
 
 // saysBack are the words of undo.Plan for a payment that is back, or may be.
 var saysBack = regexp.MustCompile(`an undo of (it|this run) began|undo gave this one back already|may have given it back|something was given back in it or below it, or may have been`)
 
 // Money went back, or may have, in each way that there is, and a person reads each text that
-// the library has for that order. What may have given the payment back is named, and what is surely
-// back is never asked for. Who reads a text that leaves it out pays by hand, and the money goes back
-// twice.
+// the library has for that order. What may have given the payment back is named, and what is
+// surely back is never asked for. Who reads a text that leaves it out pays by hand, and the
+// money goes back twice.
 func TestEachTextNamesWhatMayHaveGivenThePaymentBack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()

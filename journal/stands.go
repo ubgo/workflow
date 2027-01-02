@@ -80,10 +80,11 @@ func (s Stand) isAskedFor(instance, key string, r Record) bool {
 // of the same effect was.
 func (s Stand) happened() bool { return s.Done || s.doneBefore }
 
-// Stands lists what of this run stands or may, the newest attempt first. A run below is
-// not looked into: the record of the call that started it is listed, unless the child told
-// that nothing of it does, or it is a Spawn of no items. For a list of what is to give back, pass over those with
-// GivenBack or Reached. Of one with UndoBegan only undo.Plan knows whether it still stands.
+// Stands lists what of this run stands or may, the newest attempt first. A run below is not
+// looked into: the record of the call that started it is listed, unless the child told that
+// nothing of it does, or it is a Spawn of no items. For a list of what is to give back, pass
+// over those with GivenBack or Reached. Of one with UndoBegan only undo.Plan knows whether it
+// still stands.
 func (v View) Stands() []Stand {
 	v = v.withUndone()
 	var out []Stand
@@ -742,15 +743,15 @@ func (v View) claimBelow(r Record, s Stretch, child *ChildLink, at string, above
 	return compensationClaim{}
 }
 
-// isOfLastAttempt reports whether a compensation of the call that started the run
-// speaks for call r of stretch s: the last attempt did it, or holds the same work
-// (sameWork). It is not sure when the last attempt was refused without asking for that
-// very effect: the caller may have given back only what that attempt did, which is
-// nothing. Nor when the run ended done though its last attempt got a no here, or no
-// answer: its caller was told of what the run did, not of what it left. So it is with a run of
-// a Spawn whose end the last attempt did not take, or took as a failure (isHeardDone). The line of a
-// pruned generation says whether that holds for it (PrunedStretch.SureIfDone). Nor when the run
-// could not give it back itself, after the last time that it did it.
+// isOfLastAttempt reports whether a compensation of the call that started the run speaks for
+// call r of stretch s: the last attempt did it, or holds the same work (sameWork). It is not
+// sure when the last attempt was refused without asking for that very effect: the caller may
+// have given back only what that attempt did, which is nothing. Nor when the run ended done
+// though its last attempt got a no here, or no answer: its caller was told of what the run did,
+// not of what it left. So it is with a run of a Spawn whose end the last attempt did not take,
+// or took as a failure (isHeardDone). The line of a pruned generation says whether that holds
+// for it (PrunedStretch.SureIfDone). Nor when the run could not give it back itself, after the
+// last time that it did it.
 func (v View) isOfLastAttempt(r Record, s Stretch, child *ChildLink) (last, sure bool) {
 	if p := s.Pruned; p != nil && (p.Doubt || p.GaveBack && !p.NothingLeft && !p.SureIfDone) {
 		return s.Attempt == v.Attempt || s.Continued, false // what it could not give back for sure

@@ -484,14 +484,14 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // or may be, no reset makes the effect again, and none forgets that it was given back. It
 // changes nothing about how calls run.
 //
-// A refund of a part, such as half of the rent for a late cancel, is not a compensation:
-// make it an ordinary Do. The link means all of it: one linked call that is done speaks
-// for the whole effect, also when another one for it was refused. So with the link,
-// undo.Run takes the whole charge for given back, and the other half stays with you.
-// Without it, let the Undo of the charge give back what is left of it, and let the Undo of
-// the refund return nil: the program in examples/undo does. For a refund that one run made by
-// way of exception, "What it cannot undo" of package undo names undo.Skip. A refund of all in several
-// parts belongs in one action, which returns an error until all of it is back.
+// A refund of a part, such as half of the rent for a late cancel, is not a compensation: make
+// it an ordinary Do. The link means all of it: one linked call that is done speaks for the
+// whole effect, also when another one for it was refused. So with the link, undo.Run takes the
+// whole charge for given back, and the other half stays with you. Without it, let the Undo of
+// the charge give back what is left of it, and let the Undo of the refund return nil: the
+// program in examples/undo does. For a refund that one run made by way of exception, "What it
+// cannot undo" of package undo names undo.Skip. A refund of all in several parts belongs in one
+// action, which returns an error until all of it is back.
 //
 // The cancel of a booking whose seller keeps a fee by a rule of its own is a compensation:
 // the booking is gone and nothing more will ever come back. The link says that nothing is
@@ -569,15 +569,16 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // stand", and a reset may go back over it. For undo.Run, name in undo.Skip both that call
 // and the work it gave back: with the call alone, the work is given back a second time.
 //
-// A child of a Spawn that fails in the middle of giving back can be reset alone only until
-// the parent took the end of the group ([Group.Done]). After that, when it gave something
-// back already or may have, no reset finishes its work, neither of the child nor of the
-// parent from the Spawn. So do not let it fail soon: give these calls a [Retry] with a long
-// Until, and let the parent wait for it. If it failed all the same, call undo.Run when all of them have stopped: on that
-// child for its work alone, or on the parent, which also gives back what the parent did. It
-// passes over what was given back. While nobody knows whether the failed one worked, it
-// undoes nothing and names it: ask the provider, give it back by hand if it still stands, and
-// name it in undo.Skip. ExampleRun_childHalfGivenBack of package undo shows a clear no.
+// A child of a Spawn that fails in the middle of giving back can be reset alone only until the
+// parent took the end of the group ([Group.Done]). After that, when it gave something back
+// already or may have, no reset finishes its work, neither of the child nor of the parent from
+// the Spawn. So do not let it fail soon: give these calls a [Retry] with a long Until, and let
+// the parent wait for it. If it failed all the same, call undo.Run when all of them have
+// stopped: on that child for its work alone, or on the parent, which also gives back what the
+// parent did. It passes over what was given back. While nobody knows whether the failed one
+// worked, it undoes nothing and names it: ask the provider, give it back by hand if it still
+// stands, and name it in undo.Skip. ExampleRun_childHalfGivenBack of package undo shows a clear
+// no.
 //
 // To give back several items, make each a Call. A Spawn made on it, or on a Ctx derived
 // from it, fails the run with ErrMisuse before anything starts: it is saved as done once

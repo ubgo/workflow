@@ -186,7 +186,8 @@ type planner struct {
 	locked        []lockedEffect        // those whose payloads the codec could not open now
 	passed        []string              // the Runs passed over
 	givenBack     []GivenBack           // what the flow gave back itself
-	// the refunds of the runs walked so far of which an earlier try may have worked too, by their names
+	// the refunds of the runs walked so far of which an earlier try may have worked too, by
+	// their names
 	mayHaveRunTwice map[string]bool
 }
 

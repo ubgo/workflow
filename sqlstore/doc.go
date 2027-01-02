@@ -70,14 +70,14 @@
 //     The driver's errors need a Code() int method that gives the code of SQLite, or a
 //     busy file is not tried again; modernc.org/sqlite is the tested one.
 //
-// The driver must bring SQLite 3.39 or later (IS DISTINCT FROM).
-// With modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused
-// because a reader outlasted busy_timeout (in any journal mode but WAL) leaves its
-// connection inside the transaction, and the database locked. Before v1.41.0, a
-// query the app cancels can also leave a connection reading an old snapshot of the
-// file, and a run that continues on it may make a saved call again. The store
-// guards its own statements against both; an app that must stay on an older version
-// gives the store a *sql.DB of its own.
+// The driver must bring SQLite 3.39 or later (IS DISTINCT FROM). With
+// modernc.org/sqlite use v1.46.1 or later. Before it, a COMMIT refused because a
+// reader outlasted busy_timeout (in any journal mode but WAL) leaves its connection
+// inside the transaction, and the database locked. Before v1.41.0, a query the app
+// cancels can also leave a connection reading an old snapshot of the file, and a
+// run that continues on it may make a saved call again. The store guards its own
+// statements against both; an app that must stay on an older version gives the
+// store a *sql.DB of its own.
 //
 // SQLite has one write lock for a file, and no line for it: who finds it taken sleeps and
 // tries again. A busy worker takes it many times a second, each time for a moment, so a write

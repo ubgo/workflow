@@ -311,7 +311,8 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 		return steps, err
 	}
 	out.Notes = slices.Concat(out.Notes, p.noteOnBody(), p.notesOnDone(), p.notesOnCharged(), p.notesOnEarlier(),
-		// a run whose parent started it again from its first generation comes to the later ones anew
+		// a run whose parent started it again from its first generation comes to the later ones
+		// anew
 		p.view.notesOnOlder(map[string]bool{}, func(s Stand) bool {
 			return s.Generation <= p.view.Generation && !s.in.mayStandPruned(p.view.stretches()[0]) // nothing else tells of such a line
 		}))
