@@ -21,7 +21,8 @@ type TxBackend interface {
 	StartTx(ctx context.Context, tx *sql.Tx, runs ...NewRun) ([]Created, error)
 	// SettleTx is Backend.Settle inside tx, with the same errors: the end of a
 	// pass is saved together with rows of the app. After an error the app can still
-	// use tx, and nothing of the call is in it.
+	// use tx, and nothing of the call is in it. The engine does not call it yet: no flow
+	// can ask for its end to be saved in a transaction of the app.
 	SettleTx(ctx context.Context, tx *sql.Tx, lease journal.Lease, s journal.Settlement) ([]journal.Change, error)
 }
 

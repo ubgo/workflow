@@ -194,9 +194,11 @@ func (x *sqlTx) takeSlots(run journal.RunID, rows []limitRow, named map[string]*
 			return err
 		}
 		m.holds++
-		switch _, capped := r.max.N(); {
+		switch n, capped := r.max.N(); {
 		case !capped:
 			x.limits.freed(h) // no slot is gone, and one offer is: the next waiter has it
+		case h == offered && !r.recapped && !others && n-r.held > offerMax:
+			x.limits.freed(h) // not every free slot is offered: the next waiter has the place of this one
 		case h == offered && !r.recapped && !others:
 			x.limits.unchanged(h) // one slot and one offer fewer: the same as before for its other waiters
 		default:

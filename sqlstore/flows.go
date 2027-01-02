@@ -97,7 +97,7 @@ func (x *sqlTx) lockFlow(name string) (*flowRow, error) {
 	current, ramp, rampPct := n.targets()
 	err := x.queryRow(q, name).Scan(&f.mode, current, ramp, rampPct, n.nums.Into("rev", &f.rev), n.nums.Into("live_within", &within), &defaults, &vlog)
 	if errors.Is(err, sql.ErrNoRows) {
-		f.mode, f.defaults, f.created = "fleet", map[int]keptVersion{}, true
+		f.mode, f.defaults, f.created = backend.ModeFleet, map[int]keptVersion{}, true
 		return f, nil
 	}
 	if err != nil {
@@ -269,7 +269,7 @@ func (b *Backend) FlowVersion(ctx context.Context, op backend.FlowVersionOp) (ba
 				return fmt.Errorf("%w: flow %s changed since revision %d", journal.ErrLeaseLost, op.Flow, op.Rev)
 			}
 			row.mode, row.ramp, row.rampPct = op.Mode, op.Ramp, op.RampPct
-			if op.Mode != "fleet" {
+			if op.Mode != backend.ModeFleet {
 				row.current = op.Current
 			} else if v := backend.FleetVersion(row.serving(nodes, now)); v != 0 { // 0: the nodes share no version, and it stays
 				row.current = v

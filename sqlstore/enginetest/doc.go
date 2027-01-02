@@ -18,7 +18,7 @@
 //	Leases, renewals and late writes      renew gate leaserace latewrite takeback operator lostnode
 //	                                      noderows
 //	Dead workers and cancelled runs       dead deadtree cancel cancelfilter cancelledread manychildren
-//	Limits of runs, and who gets a slot   limitorder limitwake firstkey swapkeys fiftyworkers live scale
+//	Limits of runs, and who gets a slot   limitorder limitwake largecap firstkey swapkeys fiftyworkers live scale
 //	                                      limitmodel
 //	Buckets of package ratelimit          buckets observe
 //	Children and groups                   fanout groups groupparts spawnlease startagain replaced

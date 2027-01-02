@@ -256,7 +256,7 @@ func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req back
 		return err
 	}
 	if row.created && req.Manual {
-		row.mode = "set"
+		row.mode = backend.ModeSet
 	}
 	now, err := x.now()
 	if err != nil {
@@ -278,7 +278,7 @@ func (x *sqlTx) serve(name string, f backend.ServedFlow, served string, req back
 	if err := x.upsertNode(name, req.Node, now, served, row.liveWithin); err != nil {
 		return err
 	}
-	if row.mode == "fleet" || row.current == 0 { // a row born in manual mode still gets its first current version
+	if row.mode == backend.ModeFleet || row.current == 0 { // a row born in manual mode still gets its first current version
 		nodes, err := x.nodes(name)
 		if err != nil {
 			return err

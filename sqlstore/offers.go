@@ -21,7 +21,7 @@ import (
 //  3. The woken column of a claimed run names the key whose offer it took, until its
 //     admission. One offer too many would be claimed only to be refused, under the lock
 //     every other run of the key needs. An admission that takes the slot it was offered
-//     changes nothing for the others.
+//     changes nothing for the others, unless there are free slots beyond offerMax.
 //  4. A run whose worker dies keeps its offer until the lease ends: the claim that
 //     takes it on could have taken any waiter of its part. A write after which no
 //     such claim can take it passes the offer on: a move to another version, and a
@@ -32,6 +32,9 @@ import (
 //     other. It passes over that waiter and marks the key (rewake). The write that
 //     holds the row wakes the key when it commits; for one that never does,
 //     a later claim wakes it (finishWakes).
+//  6. A write offers no part more than its first offerMax waiters, and writes only those
+//     that have no offer yet. So neither a cap raised by thousands nor the runs that
+//     end under it make a long write, and each admission brings in the next waiter.
 //
 // The waiters are read through an index of their own, so a freed slot costs the
 // same with 100,000 waiters as with ten, and a paused waiter is never read.
@@ -83,7 +86,7 @@ func (x *sqlTx) offer(k string, kind wakeKind) error {
 	for _, p := range parts {
 		n := free
 		if capped {
-			n = max(free-p.taken, 0)
+			n = min(max(free-p.taken, 0), offerMax)
 		}
 		// Taken back first, then offered: a waiter whose row another write lets go of
 		// in between has an offer too many then. The other way round it has none.
@@ -95,11 +98,7 @@ func (x *sqlTx) offer(k string, kind wakeKind) error {
 		if n == 0 {
 			continue
 		}
-		give := x.offerFirst
-		if !capped {
-			give = x.offerNext
-		}
-		missed, err := give(k, p.part, n)
+		missed, err := x.offerFirst(k, p.part, n)
 		if err != nil {
 			return err
 		}
@@ -122,38 +121,35 @@ const takeBackSQL = `UPDATE {runs}
 	WHERE claim_at = wake_at AND `
 
 // offerFirst makes the first n waiters of a key in a part claimable, and reports
-// whether it passed over one that another write holds.
+// whether it passed over one that another write holds. It writes and locks only those
+// that are not due yet: mostly one, also when hundreds are due already. For each one it
+// passed over, a waiter behind them gets the slot.
 func (x *sqlTx) offerFirst(k, part string, n int64) (missed bool, err error) {
-	made, there, err := x.makeDue(waitersSQL, k, part, n)
-	return made < there, err
+	const notDue = "SELECT id FROM {runs} WHERE id IN (" + waitersSQL + ") AND " + claimChanges
+	made, err := x.makeDue(notDue, k, part, n)
+	if err != nil || !x.s.pg() || made == n {
+		return false, err
+	}
+	var there int64 // those it made due are not there any more
+	if err := x.queryRow("SELECT COUNT(*) FROM ("+notDue+") w", k, part, n).Scan(&there); err != nil || there == 0 {
+		return false, err
+	}
+	_, err = x.makeDue(waitersSQL, k, part, n)
+	return true, err
 }
 
-// offerNext is offerFirst for a key without a cap. Many of its first waiters are
-// due at a time, and each admission adds the next: it writes only those that are
-// not due yet, not all of them again.
-func (x *sqlTx) offerNext(k, part string, n int64) (missed bool, err error) {
-	const notDue = "SELECT id FROM {runs} WHERE id IN (" + waitersSQL + ") AND (claim_at IS NULL OR claim_at <> wake_at)"
-	_, there, err := x.makeDue(notDue, k, part, n) // those it made due are not there any more
-	return there > 0, err
-}
+// claimChanges is the condition that a waiter's claim_at is not what an offer makes it.
+// NULL counts as a value: a waiter that has none and gets none is not changed.
+const claimChanges = "(claim_at IS DISTINCT FROM " + claimSQL + ")"
 
 // makeDue makes the runs of first claimable but for those another write holds, and
-// answers how many it made due and how many runs first has then: 0 when it cannot
-// have passed over one. The arguments of first are k, part and n.
-func (x *sqlTx) makeDue(first, k, part string, n int64) (made, there int64, err error) {
-	s := x.s
-	made, err = x.exec("UPDATE {runs} SET claim_at = "+claimSQL+" WHERE "+s.base.IDInFree(first), k, part, n)
-	if err != nil {
-		return 0, 0, err
-	}
+// answers how many it wrote. The arguments of first are k, part and n.
+func (x *sqlTx) makeDue(first, k, part string, n int64) (made int64, err error) {
+	made, err = x.exec("UPDATE {runs} SET claim_at = "+claimSQL+" WHERE "+x.s.base.IDInFree(first)+" AND "+claimChanges, k, part, n)
 	if made > 0 {
 		x.due = true // runs waiting for the key may be claimed now
 	}
-	if !s.pg() || made == n {
-		return made, 0, nil
-	}
-	err = x.queryRow("SELECT COUNT(*) FROM ("+first+") w", k, part, n).Scan(&there)
-	return made, there, err
+	return made, err
 }
 
 // waitingParts lists the parts that have waiters of the key: one probe of the index
@@ -207,12 +203,12 @@ func (b *Backend) finishWakes(ctx context.Context) error {
 	})
 }
 
-// wakeWithoutCap is how many waiters of a key without a cap one wake makes
-// claimable. The next ones follow as these are claimed.
-const wakeWithoutCap = 256
+// offerMax is how many waiters of a part have an offer at a time, when the key has more
+// free slots or no cap. The next ones follow as these are admitted.
+const offerMax = 256
 
 // takeCount locks a key's row, lowers its count by the slots this write gave back,
-// and answers how many are free: wakeWithoutCap for a key without a cap. It leaves
+// and answers how many are free: offerMax for a key without a cap. It leaves
 // out the holders outside this engine: claimSQL counts those of each waiter. A count that
 // holds no number, which SQLite allows, stays as it is: the text minus one is -1 there, a
 // good number that gives out slots nobody has.
@@ -235,7 +231,7 @@ func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 	bad := nums.Take()
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return wakeWithoutCap, false, nil
+		return offerMax, false, nil
 	case err != nil:
 		return 0, false, err
 	case bad != nil: // it has no slot to offer, and the write, a claim of other runs maybe, goes on
@@ -243,7 +239,7 @@ func (x *sqlTx) takeCount(hash string) (free int64, capped bool, err error) {
 			slog.String("limit", key), slog.String("row", "limit"))
 		return 0, true, nil
 	case noLimit == 1:
-		return wakeWithoutCap, false, nil
+		return offerMax, false, nil
 	}
 	return max(maxRuns-held, 0), true, nil
 }
