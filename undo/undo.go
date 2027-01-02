@@ -180,6 +180,9 @@ const FlowName = "workflow.undo"
 // stands and name it in Skip, and Run goes on with the others. Plan says it before, in
 // PlannedEffect.Stuck.
 //
+// Inside a flow call Run in an action or a workflow.Run. With a flow's own Ctx, also in the
+// body of a plain job, it is refused with workflow.ErrMisuse and changes nothing.
+//
 // Run sets no time limit for an Undo: one whose provider never answers holds Run. Give ctx a
 // deadline, or the client one: a Run that was cut off goes on where it was when called again.
 //
@@ -191,7 +194,7 @@ const FlowName = "workflow.undo"
 // Run undoes that effect again, under another workflow.CallKey: Plan says which effects it
 // knows to be undone.
 func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, actions []Action, opts ...Option) (Result, error) {
-	if err := hostkit.HostCall(ctx, "undo.Run"); err != nil {
+	if err := mayBegin(ctx, store); err != nil {
 		return Result{}, err
 	}
 	p, byName, err := prepare(ctx, store, target, actions, opts)
@@ -216,6 +219,21 @@ func Run(ctx context.Context, store journal.InlineStore, target workflow.RunID, 
 		return res, err
 	}
 	return res, nil
+}
+
+// mayBegin refuses what no undo run could begin with. It comes before the marks: with them and
+// nothing given back, the target could not go on any more.
+func mayBegin(ctx context.Context, store journal.InlineStore) error {
+	if err := hostkit.HostCall(ctx, "undo.Run"); err != nil {
+		return err
+	}
+	if ctx.Value(journal.FlowMarker{}) != nil { // the body of a plain job, which RunInline refuses
+		return fmt.Errorf("%w: undo.Run in the body of a plain job: it runs flows of its own, so call it inside a Do or Run", workflow.ErrMisuse)
+	}
+	if c := journal.CodecOf(store); c != nil {
+		return hostkit.CheckCodec(c)
+	}
+	return nil
 }
 
 // prepare plans target's undo for Run and Plan, with the actions by name.
