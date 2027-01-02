@@ -7,6 +7,28 @@ import (
 	"github.com/ubgo/workflow/journal"
 )
 
+// twice is what a plan adds to the name of a call that two tries may have done.
+const twice = " (perhaps twice since an earlier try got no answer)"
+
+// A list of older attempts is taken apart at each attempt, also when one may have done it twice: a
+// doubt that the note names is not missed in a part of its own.
+func TestAnOlderTryThatMayHaveWorkedTwiceIsReadWhole(t *testing.T) {
+	const back = " (it may have been given back)"
+	s := &said{}
+	for attempt := 1; attempt <= 2; attempt++ {
+		x := journal.Standing{Generations: 1, Word: journal.UndoneUnknown}
+		x.Generation, x.Attempt, x.Record.Key, x.Done = 1, attempt, "charge#0", true
+		s.all = append(s.all, x)
+	}
+	for list, want := range map[string]int{"1" + back + twice + " and 2" + back: 0, "1" + twice + " and 2" + back: 1} {
+		note, got := "charge#0 was done in attempts "+list+" too, with no key: that stands beside the newest one", 0
+		holdNoteDoubt(journal.View{Generation: 1}, s, journal.ResetPlan{Notes: []string{note}}, func(_, _, _ string) { got++ })
+		if got != want {
+			t.Errorf("%q: the check hears %d hidden doubts, want %d", note, got, want)
+		}
+	}
+}
+
 // Each note of a plan that says of one thing what is known of it is held to Standings: a doubt that it
 // leaves out is heard, and one that it makes up.
 func TestTheWordsOfANoteAreHeld(t *testing.T) {
@@ -43,6 +65,9 @@ func TestTheWordsOfANoteAreHeld(t *testing.T) {
 		{anew, below(journal.UndoneUnknown), noteHidesDoubt},
 		{anew, below(""), ""},
 		{"child pay#0 becomes a new one: charge#0 of it is done (it may have been given back), and is made again under a new key", below(journal.UndoneUnknown), ""},
+		{"charge#0 of attempt 1 is done" + twice + ", and may have been given back: made again", charge(journal.UndoneUnknown, false), ""},
+		{"charge#0 of attempt 1 is done and stands" + twice + ": made again", charge("", false), ""},
+		{"charge#0 of attempt 1 is done and stands" + twice + ": made again", charge(journal.UndoneUnknown, false), noteHidesDoubt},
 		{line + ": with the input it had", deleted, noteHidesDoubt},
 		{line + " (it may have been given back): with the input it had", deleted, ""},
 	} {

@@ -45,7 +45,8 @@ type PassRequest struct {
 	// so the pass goes on and holds its run until the branch ends or ctx does. over is how long
 	// the body has been over, err its error or panic, nil without one: nothing saves it before
 	// the pass ends. It is told again each time that over has doubled, or after an hour more.
-	// nil: nobody is told.
+	// When the function panics, the run is given back, as with the other code of a host. nil:
+	// nobody is told.
 	StandsStill func(over time.Duration, err *SavedError)
 }
 

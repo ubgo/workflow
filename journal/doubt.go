@@ -52,7 +52,8 @@ func (s Stand) aside() string { return asides[s.doubt()] + s.in.perhapsTwice(s.R
 
 // perhapsTwice says of call r of the stretch, or of its body (the zero Record), that is done,
 // that an earlier try may have done it too: that one got no answer, and no key tells the
-// provider that the two are one. Else it is "".
+// provider that the two are one. Else it is "". The words stand inside lists and before a
+// colon, so they have no comma, no colon and no "and", at which a reader takes such a text apart.
 func (s Stretch) perhapsTwice(r Record) string {
 	twice := r.Status == StatusDone && r.Unsure && !r.hasNoEffect()
 	if r.Key == "" {
@@ -61,7 +62,7 @@ func (s Stretch) perhapsTwice(r Record) string {
 	if !twice {
 		return ""
 	}
-	return " (perhaps twice: an earlier try got no answer, and no key ties the two)"
+	return " (perhaps twice since an earlier try got no answer)"
 }
 
 // workOfGone names what a run did that nobody can read any more, for the end that its parent

@@ -118,7 +118,7 @@ func TestAPlanSaysThatADoneChargeMayStandTwice(t *testing.T) {
 					t.Fatal(err)
 				}
 				said := strings.Join(plan.Notes, "\n")
-				if loses && !strings.Contains(said, c.says+" (perhaps twice") {
+				if loses && !strings.Contains(said, c.says+" (perhaps twice since an earlier try got no answer)") {
 					t.Errorf("two charges may stand, and the plan says %q; want that of %q", said, c.says)
 				}
 				if !loses && strings.Contains(said, "perhaps twice") {
