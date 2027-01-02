@@ -63,7 +63,7 @@ func TestEachUnknownCallHasItsOwnWayOut(t *testing.T) {
 
 // A plan reads the whole run for a reset, so asked for each of these calls it took minutes.
 func TestThousandsOfUnknownCallsArePlannedSoon(t *testing.T) {
-	store, ship := shipping(t, 500)
+	store, ship := shipping(t, 1000)
 	began := time.Now()
 	_, err := undo.Plan(t.Context(), store, "order-1", actions(t, ship))
 	if !errors.Is(err, undo.ErrNotCovered) {
