@@ -73,6 +73,50 @@ func (c *Crew) Moments(at func(lives.InsidePoint)) lives.MomentHost {
 	return lives.MomentHost{Start: c.order, Release: c.release, Die: c.die, Letter: c.letter, Repair: c.reset, Prune: c.prune}
 }
 
+// Repairs is the host of lives.Repairs.
+func (c *Crew) Repairs(at func(lives.InsidePoint)) lives.RepairHost {
+	c.at = at
+	return lives.RepairHost{
+		Start: func(order workflow.Flow[int, lives.RepairEnd]) (workflow.RunID, error) {
+			h, err := order.Start(c.t.Context(), c.eng, 0)
+			return h.Ref().ID, err
+		},
+		Release: c.release, Die: c.die, Say: c.letter, Job: c.job,
+		Plan: func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error) {
+			return c.eng.PlanReset(c.t.Context(), workflow.RunRef{ID: run}, req)
+		},
+		Reset: func(run workflow.RunID, req journal.ResetRequest) error {
+			return c.eng.Reset(c.t.Context(), workflow.RunRef{ID: run}, req)
+		},
+	}
+}
+
+var errNoAnswer = errors.New("the connection broke")
+
+// badLine is the store over a connection that breaks at a start.
+type badLine struct {
+	Store
+	reply lives.StartReply
+}
+
+func (b badLine) Has(c backend.Capability) bool { return hasAll(b.Store, c) }
+
+func (b badLine) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
+	if b.reply == lives.StartFailed {
+		return nil, errNoAnswer
+	}
+	out, err := b.Store.Create(ctx, runs...)
+	if b.reply == lives.StartLost {
+		return nil, errNoAnswer
+	}
+	return out, err
+}
+
+func (c *Crew) job(ctx context.Context, fl workflow.Flow[int, int], reply lives.StartReply) (workflow.RunID, error) {
+	h, err := fl.Start(ctx, engine.New(badLine{c.db, reply}, engine.StartOnly(), engine.Logger(nil)), 0)
+	return h.Ref().ID, err
+}
+
 func (c *Crew) start(order workflow.Flow[string, string]) (workflow.RunID, error) {
 	h, err := order.Start(c.t.Context(), c.eng, "")
 	return h.Ref().ID, err
@@ -166,9 +210,11 @@ type workerStore struct {
 	isDead atomic.Bool
 }
 
-// Has says no to what the methods of a Store leave out.
-func (b *workerStore) Has(c backend.Capability) bool {
-	return c != backend.CapTx && c != backend.CapNotify && backend.Has(b.Store, c)
+func (b *workerStore) Has(c backend.Capability) bool { return hasAll(b.Store, c) }
+
+// hasAll says no to what the methods of a Store leave out.
+func hasAll(s Store, c backend.Capability) bool {
+	return c != backend.CapTx && c != backend.CapNotify && backend.Has(s, c)
 }
 
 func (b *workerStore) end() {
