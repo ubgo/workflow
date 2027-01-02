@@ -182,20 +182,23 @@ func TestAResetThatDropsSignalsTakesBackAnUnreadOffer(t *testing.T) {
 	ok := workflow.NewSignal[string]("ok")
 	look := plainAct("look", func(_ context.Context, in string) (string, error) { return in, nil })
 	fl := workflow.Define("ask", func(ctx workflow.Ctx, in string) (string, error) {
-		if _, err := workflow.Do(ctx, "look", look, in); err != nil {
-			return "", err
+		for _, id := range []string{"look", "again"} { // so a reset from the second leaves a call for the next reset
+			if _, err := workflow.Do(ctx, id, look, in); err != nil {
+				return "", err
+			}
 		}
 		return workflow.Wait(ctx, "answer", ok, workflow.SinceReached())
 	}, workflow.Accepts(ok))
+	keeps, drops := journal.ResetRequest{From: "again#0"}, journal.ResetRequest{From: "look#0", DropSignals: true}
 	for name, c := range map[string]struct {
-		toThisWait bool   // the answer names the wait
-		resets     []bool // whether each drops the signals
+		toThisWait bool // the answer names the wait
+		resets     []journal.ResetRequest
 		isHeard    bool
 	}{
-		"an answer to this wait":                {toThisWait: true, resets: []bool{true}},
-		"an answer to this wait, not dropped":   {toThisWait: true, resets: []bool{false}, isHeard: true},
-		"offered by a reset before":             {resets: []bool{false, true}},
-		"offered by a reset before, and by now": {resets: []bool{false, false}, isHeard: true},
+		"an answer to this wait":                {toThisWait: true, resets: []journal.ResetRequest{drops}},
+		"an answer to this wait, not dropped":   {toThisWait: true, resets: []journal.ResetRequest{keeps}, isHeard: true},
+		"offered by a reset before":             {resets: []journal.ResetRequest{keeps, drops}},
+		"offered by a reset before, and by now": {resets: []journal.ResetRequest{keeps, {From: "look#0"}}, isHeard: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			st := journal.NewMemoryJournal()
@@ -220,12 +223,13 @@ func TestAResetThatDropsSignalsTakesBackAnUnreadOffer(t *testing.T) {
 				id = journal.AnswerID(v.Instance, v.Attempt, "answer#0")
 			}
 			send("old", id)
-			for _, drops := range c.resets {
+			for _, req := range c.resets {
 				b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Operator: true, Now: time.Now()})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := st.Reset(bg, "r", b.Lease, journal.ResetRequest{From: "look#0", DropSignals: drops, Now: time.Now(), Inline: true}); err != nil {
+				req.Now, req.Inline = time.Now(), true
+				if _, err := st.Reset(bg, "r", b.Lease, req); err != nil {
 					t.Fatal(err)
 				}
 			}
