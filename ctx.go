@@ -219,8 +219,8 @@ type (
 	compensatesKey struct{}
 )
 
-// callState is what a running call's ctx carries: its key, and how many equal
-// runs and signals it made, for the keys derived from it.
+// callState is what a running call's ctx carries: its key, and which runs and signals it
+// made, for the keys derived from it.
 type callState struct {
 	key  string
 	run  RunID       // the run the call is of
@@ -232,33 +232,92 @@ type callState struct {
 	dry     bool
 	hash    func(context.Context, []byte) (string, error)
 	mu      sync.Mutex
-	counts  map[string]int
+	started map[string]bool         // by key and run: the runs that Start gave this try
+	sent    map[string]map[int]bool // by what is sent: the numbers of the sends under way or kept
 }
 
-// derive is the key of the next start or send of this call that carries
-// canon: made again with the same content it finds what it made before.
-func (c *callState) derive(ctx context.Context, what, name string, canon []byte) (string, error) {
+// contentHash is what a derived key has of the content it stands for.
+func (c *callState) contentHash(ctx context.Context, canon []byte) (string, error) {
 	c.used.Store(true)
 	h, err := c.hash(ctx, canon)
 	if err != nil {
 		return "", err
 	}
-	h = h[:hashDigits]
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.counts == nil {
-		c.counts = map[string]int{}
-	}
-	slot := what + "/" + name + "/" + h
-	n := c.counts[slot]
-	c.counts[slot]++
-	return derivedKey(c.key, what, name, h, n), nil
+	return h[:hashDigits], nil
 }
 
-// deliveryID is the id of the next send of d to the run that to names. The run is in
-// what is counted and hashed, so a call made again finds each send again, in whatever
-// order it comes to its runs and when one of them is no longer among them.
-func (c *callState) deliveryID(ctx context.Context, to RunRef, d Delivery) (string, error) {
+// startKey is the key of a start with no Key. It has no count: a start made again may follow
+// one that the host refused, one whose reply was lost, or one that a rolled back transaction
+// took away, and of the last nobody tells the library.
+func (c *callState) startKey(ctx context.Context, flow string, canon []byte) (string, error) {
+	h, err := c.contentHash(ctx, canon)
+	if err != nil {
+		return "", err
+	}
+	return derivedKey(c.key, "start", flow, h, 0), nil
+}
+
+// tookRun notes that a start under key gave this try the run id, and reports whether it is
+// the first one that did.
+func (c *callState) tookRun(key string, id RunID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.started == nil {
+		c.started = map[string]bool{}
+	}
+	slot := key + " " + string(id)
+	was := c.started[slot]
+	c.started[slot] = true
+	return !was
+}
+
+// startSignalID is the delivery id of the signal d of the start of flow under key. It has no
+// count, for the reason startKey has none.
+func (c *callState) startSignalID(ctx context.Context, flow, key string, d Delivery) (string, error) {
+	h, err := c.deliveryHash(ctx, RunRef{Flow: flow, Key: key}, d)
+	if err != nil {
+		return "", err
+	}
+	return derivedKey(c.key, "signal", d.Signal, h, 0), nil
+}
+
+// sendID is the delivery id of a send of d to the run that to names, and the function to call
+// with what the host answered. Two equal sends that the host took are two signals. One that
+// came back with an error gives its number back, so that the send made again is the same
+// signal. Sends may run side by side, so the smallest free number is next.
+func (c *callState) sendID(ctx context.Context, to RunRef, d Delivery) (id string, answered func(error), err error) {
+	h, err := c.deliveryHash(ctx, to, d)
+	if err != nil {
+		return "", nil, err
+	}
+	slot := d.Signal + "/" + h
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sent == nil {
+		c.sent = map[string]map[int]bool{}
+	}
+	if c.sent[slot] == nil {
+		c.sent[slot] = map[int]bool{}
+	}
+	n := 0
+	for c.sent[slot][n] {
+		n++
+	}
+	c.sent[slot][n] = true
+	return derivedKey(c.key, "send", d.Signal, h, n), func(err error) {
+		if err == nil {
+			return
+		}
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.sent[slot], n)
+	}, nil
+}
+
+// deliveryHash is the hash of d and the run that to names. The run is in it, so a call made
+// again finds each send again, in whatever order it comes to its runs and when one of them is
+// no longer among them.
+func (c *callState) deliveryHash(ctx context.Context, to RunRef, d Delivery) (string, error) {
 	if to.ID != "" { // the id names the run, whatever the rest says
 		to.Flow, to.Key = "", ""
 	}
@@ -266,7 +325,7 @@ func (c *callState) deliveryID(ctx context.Context, to RunRef, d Delivery) (stri
 	if err != nil {
 		return "", err
 	}
-	return c.derive(ctx, "send", d.Signal, slices.Concat(target, d.Payload))
+	return c.contentHash(ctx, slices.Concat(target, d.Payload))
 }
 
 // hashInCall is hostkit.HashInCall. It is no use of the key, so a body that read its key

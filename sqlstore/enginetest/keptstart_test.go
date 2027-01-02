@@ -285,3 +285,63 @@ func TestARunStartsARunInATransaction(t *testing.T) {
 		}
 	})
 }
+
+// TestAStartRolledBackIsMadeAgainInTheSameTry: an action whose transaction is rolled back
+// begins a new one and starts again. The process dies after the commit, and the next try
+// finds that run: one parcel, one run.
+func TestAStartRolledBackIsMadeAgainInTheSameTry(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		ctx := limited(t, time.Minute)
+		s := e.Open(t, e.Loc(t))
+		eng := engine.New(s.Backend(), engine.Poll(20*time.Millisecond))
+		parcel := workflow.Define("parcel", func(_ workflow.Ctx, in int) (int, error) { return in, nil })
+		start := func(ctx context.Context, commit bool) (workflow.RunID, error) {
+			tx, err := s.DB().BeginTx(ctx, nil)
+			if err != nil {
+				return "", err
+			}
+			defer func() { _ = tx.Rollback() }() // nothing after a commit
+			h, err := parcel.Start(ctx, eng.Tx(tx), 1)
+			if err != nil || !commit {
+				return "", err
+			}
+			return h.Ref().ID, tx.Commit()
+		}
+		var tries atomic.Int32
+		ship := workflow.Define("ship", func(ctx workflow.Ctx, _ int) (workflow.RunID, error) {
+			return workflow.Run(ctx, "ship", func(ctx context.Context) (workflow.RunID, error) {
+				first := tries.Add(1) == 1
+				if first {
+					if _, err := start(ctx, false); err != nil {
+						return "", err
+					}
+				}
+				id, err := start(ctx, true)
+				if err == nil && first {
+					err = errors.New("the process ends after the commit")
+				}
+				return id, err
+			}, workflow.Retry(workflow.RetryPolicy{Attempts: 2, Initial: time.Millisecond}))
+		})
+		w := eng.Worker()
+		if err := w.Register(ship, parcel); err != nil {
+			t.Fatal(err)
+		}
+		runWorker(t, ctx, w)
+		h, err := ship.Start(ctx, eng, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := h.Result(ctx)
+		if err != nil || tries.Load() != 2 {
+			t.Fatalf("setting: the action ends done at its second try: %v after %d", err, tries.Load())
+		}
+		page, err := eng.Query(ctx, backend.RunQuery{Flow: "parcel", Limit: 100})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Runs) != 1 || page.Runs[0].ID != id {
+			t.Errorf("one parcel was asked for, and there are %d runs; the action has %s", len(page.Runs), id)
+		}
+	})
+}

@@ -316,7 +316,9 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 // Run function a reset starts a second run, see [workflow.Flow.Start]). When the answer of
 // the commit is lost, the call runs again and the start finds the run of the first time, and
 // your own rows are there as well. A start with a Key says so with ErrExists; one without
-// returns that run and no error, as if it had made it.
+// returns that run and no error, as if it had made it. When tx is rolled back, begin a new
+// one in the same action and start again: that is one run too. An action that was given the
+// run already and did not hear of the commit gets ErrExists with it, and is done.
 //
 // Every other method works outside tx. Do not keep it after tx ends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }

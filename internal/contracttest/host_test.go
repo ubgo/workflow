@@ -154,14 +154,17 @@ func TestStartsAndSendsInsideACall(t *testing.T) {
 		return workflow.Run(ctx, "notify", func(ctx context.Context) (int, error) {
 			tries++
 			var refs []workflow.RunID
-			for _, in := range []int{1, 1, 2} {
+			for i, in := range []int{1, 1, 2} {
 				hd, err := order.Start(ctx, h, in)
+				if i == 1 && errors.Is(err, workflow.ErrExists) { // the run of the first
+					err = nil
+				}
 				if err != nil {
 					return 0, err
 				}
 				refs = append(refs, hd.Ref().ID)
 			}
-			if refs[0] == refs[1] || refs[0] == refs[2] {
+			if refs[0] != refs[1] || refs[0] == refs[2] {
 				return 0, fmt.Errorf("refs %v", refs)
 			}
 			for _, v := range []string{"a", "b", "a"} {
@@ -178,7 +181,7 @@ func TestStartsAndSendsInsideACall(t *testing.T) {
 	if _, err := workflow.RunInline(bg, fl, 0); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.runs) != 3 || len(h.starts) != 6 || !h.starts[0].KeepKey || !h.origins[0].FromLibrary() ||
+	if len(h.runs) != 2 || len(h.starts) != 6 || !h.starts[0].KeepKey || !h.origins[0].FromLibrary() ||
 		!strings.Contains(h.starts[0].Key, "/notify~a1/start/order/") {
 		t.Fatalf("%d runs of %d starts, first %+v", len(h.runs), len(h.starts), h.starts[0])
 	}

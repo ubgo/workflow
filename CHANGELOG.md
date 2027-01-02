@@ -157,6 +157,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- An action that starts a run again inside one try, after `ErrSkipped`, a lost reply or a transaction that was rolled back, and is then tried again, made a second run that did all the work twice. A start with no `Key` is now one run for the flow and its input in one call. **A second equal start of one try returns `ErrExists`** with the handle of the run, where it made another run: give each a `Key` with `KeepKey` if you want two. A `Send` that returned an error and is made again is the same signal; the run kept it twice.
 - A child that may have given something back stays a compensation after a reset, also when the code of the run above has lost `workflow.Compensating` meanwhile. `undo` and the plan took it for one, its start did not, so a child whose own code had changed too could send a second refund beside the first.
 - `journal.Standings`: while a refund is at work or waits for its next try, what a child did after the refund began has the word `UndoneUnknown`. It had none, as if the refund could not have seen it.
 - A reset with `DropSignals` takes back an offer that nobody read yet. An answer to one wait, or a signal that an earlier reset had offered, still passed `SinceReached` after it, so the old yes decided the new question.

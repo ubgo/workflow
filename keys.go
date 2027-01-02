@@ -27,14 +27,15 @@ import (
 //	a job's body key       <instance>/~body[~d<j>]
 //	a Call child           <instance>/<id>~h<h>#<k>[~d<j>]~call/<flow>
 //	a Spawn child          <instance>/<id>/spawn/<h_i>#<k>[~d<j>]
-//	a start inside a call  <CallKey>/start/<flow>/<h>#<k>
+//	a start inside a call  <CallKey>/start/<flow>/<h>#0
+//	the signal of a start  <CallKey>/signal/<signal>/<h>#0   h: of the flow, the start's key and the payload
 //	a send inside a call   <CallKey>/send/<signal>/<h>#<k>   h: of the run it goes to and the payload
 //	a schedule's tick      ~schedule/<name>/<tick, UTC, RFC 3339>
 //	a schedule's slot      ~schedule/<flow>/<name>
 //	a later generation     i_<sha256(<first instance>/g<N>/<h>), 32 hex digits>
 //
 // h is the first 16 hex digits of the run's key hash of the canonical input,
-// k how many equal requests came before, j how many definite declines the
+// k how many equal requests came before (of a send: that the host took), j how many definite declines the
 // request had. An id cannot hold "#", "/" or "~", so every form reads back one
 // way only.
 
@@ -123,7 +124,7 @@ func spawnItemKey(instance, id, itemHash string, k int) string {
 }
 
 // derivedKey is the key of a start, or the delivery id of a send, made inside a
-// call: what is "start" or "send", name the flow or the signal.
+// call: what is "start", "send" or "signal", name the flow or the signal.
 func derivedKey(callKey, what, name, hash string, k int) string {
 	return callKey + "/" + what + "/" + name + "/" + hash + "#" + strconv.Itoa(k)
 }

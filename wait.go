@@ -471,7 +471,7 @@ func delivery[T any](s Signal[T], v T, opts []SendOption) (Delivery, error) {
 // whatever order. A reset that goes back over a [Run] sends it a second time, since a Run
 // has a new key then: send in a [Do], or give a DeliveryID. Name a run the same way each
 // time: by its ID and by its key are two sends. Two equal sends to one run in the same call
-// are two signals.
+// are two signals, unless the first returned an error: then the second is that one made again.
 func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts ...SendOption) error {
 	cs, err := hostCall(ctx, "Send", true)
 	if err != nil {
@@ -481,12 +481,17 @@ func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts 
 	if err != nil {
 		return err
 	}
-	if cs != nil && d.ID == "" {
-		if d.ID, err = cs.deliveryID(ctx, to, d); err != nil {
-			return err
-		}
+	if cs == nil || d.ID != "" {
+		return h.Deliver(ctx, to, d)
 	}
-	return h.Deliver(ctx, to, d)
+	id, answered, err := cs.sendID(ctx, to, d)
+	if err != nil {
+		return err
+	}
+	d.ID = id
+	err = h.Deliver(ctx, to, d)
+	answered(err)
+	return err
 }
 
 // Sleep parks the run until d after the moment the call is first reached, by the host's

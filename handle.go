@@ -246,9 +246,13 @@ func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 // finds the run it started. So does an action that a reset makes again with the same input.
 // A Run function has a new key at each reset (see [CallKey]), so the start makes a second
 // run then, which does all its work again: start a flow in a [Do], or give a [Key] with
-// [KeepKey]. Of two starts in one call with the same flow and input, it finds them in the
-// order they are made, so give each a [Key] when they differ in anything else, such as their
-// signal. A flow's own Ctx is refused, since a start is not a saved call (use Spawn or
+// [KeepKey].
+//
+// One flow with one input is one run of a call. So a start that failed may be made again at
+// once, also in a transaction begun anew: it never makes a second run. When Start gave this
+// try the run before, it returns ErrExists, with the handle of that run. If you want two
+// runs, or they differ in anything else, such as their signal, give each a [Key] with
+// [KeepKey]. A flow's own Ctx is refused, since a start is not a saved call (use Spawn or
 // Call); the one exception is a plain job's body.
 func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartOption) (Handle[Out], error) {
 	cs, err := hostCall(ctx, "Start", true)
@@ -280,20 +284,23 @@ func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartO
 	}
 	made := cs != nil && req.Key == ""
 	if made {
-		if req.Key, err = cs.derive(ctx, "start", req.Flow, canon); err != nil {
+		if req.Key, err = cs.startKey(ctx, req.Flow, canon); err != nil {
 			return Handle[Out]{}, err
 		}
 		req.KeepKey = true
 		ctx = seal.WithStart(ctx, seal.Library(false).By(string(cs.run)), req.Flow, req.Key, req.Input) // the host takes this mark once, at entry
 	}
 	if cs != nil && req.Signal != nil && req.Signal.ID == "" { // the call run again never sends it twice
-		if req.Signal.ID, err = cs.deliveryID(ctx, RunRef{Flow: req.Flow, Key: req.Key}, *req.Signal); err != nil {
+		if req.Signal.ID, err = cs.startSignalID(ctx, req.Flow, req.Key, *req.Signal); err != nil {
 			return Handle[Out]{}, err
 		}
 	}
 	ref, err := h.Start(ctx, req)
-	if made && errors.Is(err, ErrExists) && !errors.Is(err, ErrKeyConflict) {
+	if made && (err == nil || errors.Is(err, ErrExists) && !errors.Is(err, ErrKeyConflict)) {
 		err = nil // the same start, made again by the same call
+		if !cs.tookRun(req.Key, ref.ID) {
+			err = fmt.Errorf("%w: this call already started run %s of flow %s with the same input: if you want two runs, give each a Key and KeepKey", ErrExists, ref.ID, req.Flow)
+		}
 	}
 	return Handle[Out]{h: h, ref: ref}, err
 }
