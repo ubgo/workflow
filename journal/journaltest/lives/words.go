@@ -116,7 +116,7 @@ var WordGroups = []WordGroup{
 	{Name: "a codec that fails or changes its keys", kinds: []string{stepKeyed}, codes: true, Stories: codecStories},
 	{Name: "errors that are joined or have a code of the host", kinds: []string{stepJoined}, joins: true, Stories: joinStories},
 	{Name: "a refund that has its link in some tries", kinds: []string{stepKeyed}, links: true, Stories: []string{
-		linkedNow, linkForgotten, linkRefuses, refusedOnceBack,
+		linkedNow, linkForgotten, linkRefuses, refusedOnceBack, agree.AskedBeside,
 	}},
 	{Name: "a refund by a child that has its link in some tries", kinds: []string{stepKeyed}, links: true, kidLinks: true, Stories: []string{
 		linkedNow, linkForgotten, linkRefuses, linkOnCall,

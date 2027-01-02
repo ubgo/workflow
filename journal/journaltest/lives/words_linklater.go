@@ -33,6 +33,7 @@ type linkLater struct {
 	hasUndo  bool   // the refund has an Undo, which undo may use while it knows of no link
 	isLinked bool   // a try with the link gave the money back, or may have
 	isNo     bool   // the bank said no to the last refund
+	isAgain  bool   // it said so of one that it had made without the link, and that had the link now
 	byChild  bool   // a child asks for the refund, and the link is on its Call
 	key      string // of the last refund: one under another key is another refund
 }
@@ -96,11 +97,12 @@ func (m *wordLife) refundLinked(ctx workflow.Ctx, at place, s wordStep, call wor
 			if hasLink && !l.isLinked { // to the library the charge may be back, and the refund stands beside it
 				m.doubt(path, withoutLink)
 				m.count[refusedOnceBack]++
+				l.isAgain = true
 			}
 			return back, said
 		}
 		m.heard[key] = m.heard[key] || said == nil
-		l.isNo = errors.Is(said, errNo)
+		l.isNo, l.isAgain = errors.Is(said, errNo), false
 		l.isLinked = !l.isNo && (hasLink || l.isLinked && callKey(ctx) == l.key)
 		l.key = callKey(ctx)
 		return back, said
@@ -165,6 +167,13 @@ func (m *wordLife) linkActions() (out []undo.Action) {
 // not Standings, not undo, and not the refusal of a reset that would go back over it.
 func (m *wordLife) holdLinked(all []journal.Standing, names []string) {
 	l := m.linkLater
+	if l != nil && l.isAgain && !m.tookNewKey && !m.pruned {
+		for _, s := range all {
+			if pathOf(s.Path+"/"+s.Record.Key) == l.path && s.Done && s.Word == "" && !s.Pruned && !s.Live && !s.Gone {
+				m.lie("Standings is sure that a charge stands, and the bank refused its refund since it is back", "%s; it says %s", l.path, wordsOn(all))
+			}
+		}
+	}
 	if l == nil || !l.isLinked || m.tookNewKey || m.pruned {
 		return
 	}

@@ -57,7 +57,7 @@ type Contradiction struct{ Kind, How string }
 // every run.
 type Report struct {
 	Found []Contradiction
-	Asked []string // AskedUndo, AskedReset, AskedError, AskedPruned, AskedOpen
+	Asked []string // AskedUndo, AskedReset, AskedError, AskedPruned, AskedBeside, AskedOpen
 }
 
 // Who a Report says was asked.
@@ -69,6 +69,8 @@ const (
 	ErrorSpare  = "the error of the run names something of which nothing is left"
 	ErrorLater  = "a run was started again alone after the error of the run above it was written"
 	AskedPruned = "undo was asked about a history of which a part was deleted"
+	// A careful answer that is no fault (mayBeTheRefund).
+	AskedBeside = "undo asks a person, after a refund that stands beside the charge in doubt that it may be for"
 	AskedOpen   = "the error of the run was held to the history while a run below works, or is gone"
 )
 
@@ -397,6 +399,7 @@ type said struct {
 	plan      *journal.ResetPlan
 	isPlanned bool // a reset was planned, or refused because something was given back
 	isUndone  bool // it was refused because an undo began
+	isBeside  bool // undo asks about a refund that stands, beside the charge in doubt that it may be of
 }
 
 // Contradict asks all of them. Where a run may still act, or one is gone, the readers may each be as
@@ -466,7 +469,7 @@ func (q Readers) Contradict(ctx context.Context) (Report, error) {
 	}
 	var asked []string
 	for who, is := range map[string]bool{AskedUndo: isAsked, AskedReset: listed.isPlanned, AskedError: held.isHeld, AskedPruned: isAsked && len(h.pruned) > 0,
-		ErrorSpare: held.spare, ErrorLater: held.later} {
+		AskedBeside: s.isBeside, ErrorSpare: held.spare, ErrorLater: held.later} {
 		if is {
 			asked = append(asked, who)
 		}
@@ -884,7 +887,9 @@ func (q Readers) holdUndo(h *history, t *thing, s *said, say func(t *thing, kind
 			say(t, "undo says given back, and Standings does not", "")
 		}
 	case asksPerson:
-		if word == givenBack || word == nothing || word == stands && !q.mayAsk(t) {
+		beside := word == stands && !q.mayAsk(t) && h.mayBeTheRefund(t, s)
+		s.isBeside = s.isBeside || beside
+		if word == givenBack || word == nothing || word == stands && !q.mayAsk(t) && !beside {
 			say(t, "undo asks a person, and Standings says it is clear", s.reasonFor(t))
 		}
 		if word == mayBeBack && !t.has(func(x try) bool { return q.Undone[x.id] }) && !refundInDoubt.MatchString(s.reasonFor(t)) {
@@ -902,6 +907,28 @@ var refundInDoubt = regexp.MustCompile(`may have given it back|gave back one of 
 func (q Readers) mayAsk(t *thing) bool {
 	isKnown := slices.ContainsFunc(q.Actions, func(a undo.Action) bool { return a.Name() == t.action })
 	return !isKnown || t.isMixed || t.has(func(x try) bool { return x.record.Unsure && !x.record.Keyed })
+}
+
+// sameRefund is how undo says of a call that another try of it had a link and was refused: to give back what it names.
+var sameRefund = regexp.MustCompile(` asked for the same to give back (\S+), and gave nothing back`)
+
+// mayBeTheRefund reports whether undo asks about t since it may be the refund of a charge. The saved calls have to say that
+// it was done without a link, and that another try of the same request had one and was refused. It did work, so it stands,
+// and to undo it takes the money again if the charge is back. That is a reason only as long as Standings has a doubt of the
+// very charge that undo names, which is the one that the refused try is linked to.
+func (h *history) mayBeTheRefund(t *thing, s *said) bool {
+	m := sameRefund.FindStringSubmatch(s.reasonFor(t))
+	if m == nil || !t.has(func(x try) bool { return x.record.Compensates == "" && x.record.Status == journal.StatusDone }) {
+		return false
+	}
+	return slices.ContainsFunc(h.things, func(o *thing) bool {
+		return s.standings[o] == mayBeBack && o.has(func(x try) bool {
+			return x.name == m[1] && t.has(func(y try) bool {
+				r := y.record
+				return r.Compensates == x.id.Key && y.id.Run == x.id.Run && r.Status == journal.StatusFailed && !isUnknown(r)
+			})
+		})
+	})
 }
 
 func (s *said) reasonFor(t *thing) string {
