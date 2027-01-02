@@ -5,6 +5,7 @@ package crew
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -49,6 +50,7 @@ type Crew struct {
 	now  *workerStore   // the backend of the worker that lives
 	hung []*workerStore // those whose calls hung, and may be at work again
 	all  sync.WaitGroup
+	held holders
 	late atomic.Int64 // the calls that came to the store after their worker had given up on them
 }
 
@@ -71,6 +73,55 @@ func (c *Crew) canHang() func() time.Duration {
 
 // Late is how many calls came to the store after their worker had given up on them.
 func (c *Crew) Late() int64 { return c.late.Load() }
+
+// StoryRefused is that a store refused a worker that had lost its run.
+const StoryRefused = "a write was refused, since another worker had the run"
+
+// Refused is how many writes of a worker were refused since another one had taken the run.
+func (c *Crew) Refused() int64 { return c.held.refused.Load() }
+
+// holders knows the newest lease of each run, as the claims gave them, and holds the store to it: no write under an
+// older one is taken. It asks nobody else, so a store that forgets to look at the lease is named.
+type holders struct {
+	mu      sync.Mutex // guards newest
+	newest  map[workflow.RunID]int64
+	refused atomic.Int64
+}
+
+func (h *holders) took(run workflow.RunID, l journal.Lease) {
+	n, err := strconv.ParseInt(l.Token, 10, 64)
+	if err != nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.newest == nil {
+		h.newest = map[workflow.RunID]int64{}
+	}
+	h.newest[run] = max(h.newest[run], n)
+}
+
+// isOld reports whether another claim of the run came after that of l. Ask before the write: one that came first is fine.
+func (h *holders) isOld(run workflow.RunID, l journal.Lease) bool {
+	n, err := strconv.ParseInt(l.Token, 10, 64)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return err == nil && n < h.newest[run]
+}
+
+// write makes a write under lease l, and holds its answer to who had the run before it.
+func write[T any](b *workerStore, what string, run workflow.RunID, l journal.Lease, call func() (T, error)) (T, error) {
+	isOld := b.held.isOld(run, l)
+	out, err := call()
+	switch {
+	case !isOld:
+	case err == nil:
+		b.t.Errorf("the store takes %s of a worker that lost the run to another one: %s, lease %s", what, run, l.Token)
+	default:
+		b.held.refused.Add(1)
+	}
+	return out, err
+}
 
 // Words is the store as the lives read it, which is st with a cancel by the operator.
 func (c *Crew) Words(st journal.InlineStore) lives.WordStore {
@@ -185,7 +236,7 @@ func (c *Crew) release(defs ...workflow.Definition) error {
 // next begins a worker, in an engine of its own as in a process of its own. c.mu is held.
 func (c *Crew) next() error {
 	ctx, stop := context.WithCancel(c.t.Context())
-	be := &workerStore{Store: c.db, at: c.at, stop: stop, all: &c.all, late: &c.late}
+	be := &workerStore{Store: c.db, at: c.at, stop: stop, all: &c.all, late: &c.late, held: &c.held, t: c.t}
 	w := engine.New(be, engine.Lease(c.lease), engine.Grace(c.grace), engine.Logger(nil)).Worker()
 	if err := w.Register(c.defs...); err != nil {
 		stop()
@@ -248,6 +299,8 @@ type workerStore struct {
 	isDead atomic.Bool
 	all    *sync.WaitGroup
 	late   *atomic.Int64
+	held   *holders
+	t      testing.TB
 
 	mu   sync.Mutex    // guards gate
 	gate chan struct{} // nil, or closed when its calls get through again
@@ -333,6 +386,9 @@ type claimAnswer struct {
 func (b *workerStore) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	took := func(ctx context.Context) (claimAnswer, error) {
 		runs, changes, err := b.Store.Claim(ctx, req)
+		for _, r := range runs {
+			b.held.took(r.Row.ID, r.Lease)
+		}
 		return claimAnswer{runs, changes}, err
 	}
 	out, err := around(ctx, b, lives.BeforeBegin, lives.AfterBegin, took)
@@ -344,7 +400,9 @@ func (b *workerStore) Snapshot(ctx context.Context, run workflow.RunID) (journal
 }
 
 func (b *workerStore) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
-	_, err := around(ctx, b, lives.BeforePut, lives.AfterPut, func(ctx context.Context) (bool, error) { return true, b.Store.Put(ctx, run, l, recs...) })
+	_, err := around(ctx, b, lives.BeforePut, lives.AfterPut, func(ctx context.Context) (bool, error) {
+		return write(b, "a save", run, l, func() (bool, error) { return true, b.Store.Put(ctx, run, l, recs...) })
+	})
 	if errors.Is(err, journal.ErrWithdrawn) {
 		b.at(lives.Withdrawn)
 	}
@@ -352,11 +410,15 @@ func (b *workerStore) Put(ctx context.Context, run workflow.RunID, l journal.Lea
 }
 
 func (b *workerStore) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	return around(ctx, b, lives.BeforeSettle, lives.AfterSettle, func(ctx context.Context) ([]journal.Change, error) { return b.Store.Settle(ctx, l, s) })
+	return around(ctx, b, lives.BeforeSettle, lives.AfterSettle, func(ctx context.Context) ([]journal.Change, error) {
+		return write(b, "the end", s.Run, l, func() ([]journal.Change, error) { return b.Store.Settle(ctx, l, s) })
+	})
 }
 
 func (b *workerStore) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	return around(ctx, b, lives.BeforeRenew, lives.AfterRenew, func(ctx context.Context) (bool, error) { return b.Store.Renew(ctx, run, l, d) })
+	return around(ctx, b, lives.BeforeRenew, lives.AfterRenew, func(ctx context.Context) (bool, error) {
+		return write(b, "a renewal", run, l, func() (bool, error) { return b.Store.Renew(ctx, run, l, d) })
+	})
 }
 
 type admitAnswer struct {

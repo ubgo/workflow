@@ -25,10 +25,10 @@ func TestWorkersPlayLivesOnSQL(t *testing.T) {
 		{"acts at any call", 16, lives.InsideSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
 			return lives.InsideWorkers(t, st, seed, grace, c.Inside)
 		}},
-		{"two at one moment", 32, lives.MomentSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
+		{"two at one moment", 32, append(lives.MomentSQLStories(), crew.StoryRefused), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
 			return lives.Moments(t, st, seed, unit, c.Moments)
 		}},
-		{"resets", 32, lives.RepairSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
+		{"resets", 32, append(lives.RepairSQLStories(), crew.StoryRefused), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
 			return lives.Repairs(t, st, seed, unit, c.Repairs)
 		}},
 	}
@@ -48,6 +48,7 @@ func TestWorkersPlayLivesOnSQL(t *testing.T) {
 							}
 							life := kind.play(t, c, c.Words(throughBackend{s, s.Backend(), &sync.Map{}}), seed)
 							c.GoHome()
+							life.Count[crew.StoryRefused] += int(c.Refused())
 							mu.Lock()
 							defer mu.Unlock()
 							all.Add(life)

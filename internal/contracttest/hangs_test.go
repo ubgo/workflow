@@ -30,7 +30,7 @@ func TestCallsThatComeLateChangeNothing(t *testing.T) {
 			return lives.Repairs(t, st, seed, unit, c.Repairs)
 		},
 	}
-	var late atomic.Int64
+	var late, refused atomic.Int64
 	for name, play := range kinds {
 		var all lives.Tally
 		var mu sync.Mutex // guards all
@@ -46,6 +46,7 @@ func TestCallsThatComeLateChangeNothing(t *testing.T) {
 					life := play(c.Words(db.Inline()), c, first+at*n)
 					c.GoHome()
 					late.Add(c.Late())
+					refused.Add(c.Refused())
 					mu.Lock()
 					all.Add(life)
 					mu.Unlock()
@@ -56,8 +57,8 @@ func TestCallsThatComeLateChangeNothing(t *testing.T) {
 		t.Logf("%s:", name)
 		all.Report(t, lives.HangStories())
 	}
-	t.Logf("%d calls came after their worker had given up on them", late.Load())
-	if late.Load() == 0 {
-		t.Error("no call came late")
+	t.Logf("%d calls came after their worker had given up on them, and %d writes were refused since another one had the run", late.Load(), refused.Load())
+	if late.Load() == 0 || refused.Load() == 0 {
+		t.Error("nothing was proven about a late worker")
 	}
 }
