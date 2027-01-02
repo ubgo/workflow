@@ -47,7 +47,7 @@ tasks:
     cmds: ['WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -race -timeout 50m -run "{{if ne (.PART | default "1/1" | splitList "/" | first) "1"}}^TestMoneyIsGivenBackOnce${{end}}" ./undo']
 
   test:store:
-    desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/4 is the first of four parts
+    desc: Run a part of the SQL store's suite with the race detector, on SQLite and (WFTEST_PG_DSN) Postgres - PART=1/5 is the first of five parts
     dir: sqlstore/enginetest
     cmds: ['{{.LOCK}} ./part.sh {{.PART | default "1/1"}} -race -timeout 60m']
 
