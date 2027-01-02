@@ -48,13 +48,14 @@ const (
 	tellOrder     = "a later try tells in another order"
 	tellShorter   = "a later try has a shorter list"
 	tellTwice     = "a try tells one run the same twice"
+	tellOneStart  = "a try makes one start twice, and hears that the run is there"
 	tellEnded     = "a run that was told has ended, and is told again"
 	tellEndedLate = "a run has ended before it was told"
 )
 
 // TellStories are what some life of a thousand must have come to.
 func TellStories() []string {
-	out := []string{tellReset, tellOrder, tellShorter, tellTwice, tellEnded, tellEndedLate, "a process died"}
+	out := []string{tellReset, tellOrder, tellShorter, tellTwice, tellOneStart, tellEnded, tellEndedLate, "a process died"}
 	for _, teller := range allTellers {
 		out = append(out, teller+": "+endsBadly, teller+": "+endsDead)
 	}
@@ -81,7 +82,8 @@ type told struct {
 
 // tellLife is one life of a call that tells several runs something, and runs again with its
 // list in another order, or with a shorter one. It holds the library to one rule: however
-// often the call runs, each run hears once what one try says once.
+// often the call runs, each run hears once what one try says once. Two equal starts of one
+// try are one start, and the second says so.
 type tellLife struct {
 	testing.TB
 	st      WordStore
@@ -347,6 +349,13 @@ func (m *tellLife) tells(ctx context.Context, call string, l *listener, now map[
 	}
 	m.say("  tells %s: %v", l.name, err)
 	of := told{call, l.name}
+	if now[of] > 0 && (l.way == byStart || l.way == byNoSignal) {
+		if !errors.Is(err, workflow.ErrExists) || errors.Is(err, workflow.ErrKeyConflict) || !m.started[of][h.Ref().ID] {
+			m.lie("a try makes one start twice, and is not told of the run that is there", "%s, by %s: %s, %v", l.name, l.way, h.Ref().ID, err)
+		}
+		m.count[tellOneStart]++
+		return nil
+	}
 	isAsk := l.way == byAsk || l.way == byKeyAsk
 	if isAsk && m.isOver[l.name] && errors.Is(err, update.ErrNoReply) { // it ended, and answers nobody
 		return nil
@@ -364,8 +373,8 @@ func (m *tellLife) tells(ctx context.Context, call string, l *listener, now map[
 	if m.isOver[l.name] {
 		m.count[tellEnded]++
 	}
-	if now[of]++; isAsk {
-		now[of] = 1 // two equal questions of one call are one request
+	if now[of]++; isAsk || l.isStart() {
+		now[of] = 1 // two equal questions of one call are one request, and two equal starts one start
 	}
 	m.most[of] = max(m.most[of], now[of])
 	if run := h.Ref().ID; run != "" {
