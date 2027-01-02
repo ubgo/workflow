@@ -300,7 +300,7 @@ func (w childWalk) replace(parent View, identity, at string) (questions, error) 
 	var found questions
 	for _, m := range parent.runsFor(identity) {
 		above := parent.claimOnRun(ChildLink{Run: m.run, Identity: identity})
-		if m.call.Compensates != "" { // what its last attempt did belongs to the effect it undid
+		if m.call.Compensates != "" || parent.linkedChildren()[childAsked{m.run, identity}] { // what its last attempt did belongs to the effect it undid
 			above = compensationClaim{made: true, inherited: true}
 		}
 		more, err := w.askAbout(m.run, at, above)

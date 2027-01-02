@@ -61,7 +61,8 @@ func startChild(tx Tx, st *RunState, req BeginRequest) (*childStart, error) {
 	}
 	call := parent.Calls[at.Key]
 	link := *req.Parent
-	link.Undoing = parent.givesBack() || call != nil && call.Record.Compensates != ""
+	link.Undoing = parent.givesBack() || call != nil && call.Record.Compensates != "" ||
+		st != nil && parent.view().linkedChildren()[childAsked{st.Run, link.Identity}] // also when the code forgot the link since
 	req.Parent = &link
 	c := &childStart{tx: tx, req: req, parent: parent, at: at, st: st}
 	repeat := c.startedHere() || c.answered()

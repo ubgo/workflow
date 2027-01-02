@@ -98,7 +98,7 @@ func (v View) compensations(count func(Record, Stretch) bool) []compensation {
 				continue
 			}
 			u := compensation{Record: r, state: UndoneUnknown, first: r.Started, last: v.lastAtWork(r), firstSeq: r.Seq, where: s.Generation,
-				try: max(s.Attempt, 1), open: !r.isKnownToBeOver()}
+				try: max(s.Attempt, 1), open: !r.isKnownToBeOver() || v.isAtWork(r, s)}
 			// A child that went on alone may have taken its refund back.
 			if r.Status == StatusDone && !r.wentOn {
 				u.state = UndoneDone
@@ -141,6 +141,12 @@ func (r Record) isKnownToBeOver() bool {
 	}
 	late := func(e SavedError) bool { return hasCode(e.Code, codeTimeout) }
 	return (r.Err == nil || !late(*r.Err)) && !slices.ContainsFunc(r.TryErrs, late)
+}
+
+// isAtWork reports whether call r of stretch s has a try that runs, or one to come, in a run
+// that has not stopped.
+func (v View) isAtWork(r Record, s Stretch) bool {
+	return v.Status.isLive() && !r.Finished() && s.Instance == v.Instance && s.Attempt == v.Attempt
 }
 
 // heardEnd reports whether a Call got the end of its child, and the child did nothing since.
