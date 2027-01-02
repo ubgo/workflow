@@ -213,6 +213,9 @@ func (r *Relay) start(ctx context.Context, e *entry) (dropped, err error) {
 		return err
 	})
 	e.slow = sctx.Err() != nil
+	if err == nil && ref.ID == "" { // a host of the app's own, maybe: nobody knows of a run
+		err = fmt.Errorf("%w: the host started entry %s and named no run", workflow.ErrMisuse, e.id)
+	}
 	if err == nil || ref.ID == e.run() {
 		return nil, nil
 	}

@@ -424,6 +424,10 @@ func originOf(ctx context.Context, req workflow.StartRequest) seal.Origin {
 // start. last is entered once: an interceptor that calls next again gets the
 // first entry's ref and error back, so a re-entry never creates a second run
 // (the first may have been written even when it reported an error).
+//
+// When the interceptors answer no run id and no error, last's own answer counts if it was
+// entered: its run is there. If it was not, nothing started and that is ErrMisuse, also
+// for a next that is called later.
 func (e *Engine) intercepted(
 	ctx context.Context, req workflow.StartRequest, origin seal.Origin,
 	last func(context.Context, workflow.StartRequest, seal.Origin) (workflow.RunRef, error),
@@ -447,7 +451,14 @@ func (e *Engine) intercepted(
 			return ref, err
 		}
 	}
-	return next(ctx, req)
+	if out, oerr := next(ctx, req); oerr != nil || out.ID != "" {
+		return out, oerr
+	}
+	once.Do(func() {
+		ref = workflow.RunRef{Flow: req.Flow}
+		err = fmt.Errorf("%w: a StartInterceptor returned no run and no error without calling next for a start of %s: to refuse it, return an error", workflow.ErrMisuse, req.Flow)
+	})
+	return ref, err
 }
 
 // madeRequest is what the interceptors see of a run the library makes, a child

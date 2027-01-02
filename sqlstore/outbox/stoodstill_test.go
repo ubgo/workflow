@@ -36,7 +36,7 @@ func TestARelayThatStoodStillAsksForItsEntryAgain(t *testing.T) {
 			start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
 				starts++
 				before = len(d.others)
-				return workflow.RunRef{}, nil
+				return workflow.RunRef{Flow: "f", ID: "r"}, nil
 			}
 			r := &Relay{o: o, timeout: time.Second, lease: time.Minute, routes: map[string]Route{"f": {start: start}}}
 			n, _, err := r.deliver(t.Context(), []*entry{{id: "a", flow: "f", labels: "{}"}}, "token", end)

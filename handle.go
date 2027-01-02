@@ -482,7 +482,9 @@ type (
 )
 
 // StartInterceptor wraps every Start of a host: it may refuse, add labels or a
-// source, or pass the request on. Several run in order.
+// source, or pass the request on with next. Several run in order. To refuse, it returns an
+// error. With no run id and no error a start that reached next counts as it went there, and
+// one that did not is ErrMisuse.
 type StartInterceptor func(ctx context.Context, req StartRequest, next func(context.Context, StartRequest) (RunRef, error)) (RunRef, error)
 
 // Origin says who made a start. The zero Origin is that of an outside caller.

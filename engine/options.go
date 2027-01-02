@@ -126,8 +126,8 @@ func Hook(h ...workflow.Hooks) Option {
 // a tick starts nothing. A panic refuses nothing: a pass that starts a child is given back,
 // and a tick is tried again. The same happens when the function has no answer within one
 // Lease: its ctx ends then, but for a Start, where it is the caller's. It must call next to
-// go ahead, and next creates the run once however often it is called. For a child or a tick
-// it can change only labels, source, queue and priority. A nil function is skipped.
+// go ahead, and next creates the run once however often it is called; no run id, no error and
+// no call of next is ErrMisuse. For a child or a tick it can change only labels, source, queue and priority. A nil function is skipped.
 func InterceptStart(fns ...workflow.StartInterceptor) Option {
 	return optionFunc(func(o *options) {
 		for _, f := range fns {
