@@ -60,7 +60,7 @@ func durationWords(d time.Duration) string {
 func (it item) single() bool { return it.form == formValue }
 
 // readItems reads a field that Parse has accepted, as what it fires at. Sunday given as
-// 7 reads as 0. A step that goes past the end of its range leaves the first value alone,
+// 7 reads as 0, and a range over both, "0-7", as 0-6. What is written twice is named once. A step that goes past the end of its range leaves the first value alone,
 // and one that does not divide its field is no period: "*/45" is the minutes 0 and 45,
 // 45 minutes and then 15 apart.
 func readItems(text string, position int) []item {
@@ -69,6 +69,9 @@ func readItems(text string, position int) []item {
 	var out []item
 	spread := false
 	for _, it := range items {
+		if position == fieldDOW && it.lo == 0 && it.hi == sundayAs7 {
+			it.hi-- // the same days: of the steps only 1 and 7 meet the 7, which is the 0 again
+		}
 		switch {
 		case it.single() && it.lo == sundayAs7 && position == fieldDOW:
 			out = append(out, valueItem(0))
@@ -85,9 +88,14 @@ func readItems(text string, position int) []item {
 	}
 	if _, ok := singles(out); ok && spread { // "10,*/45": in order, each once
 		slices.SortFunc(out, func(a, b item) int { return a.lo - b.lo })
-		out = slices.Compact(out)
 	}
-	return out
+	var once []item
+	for _, it := range out {
+		if !slices.Contains(once, it) {
+			once = append(once, it)
+		}
+	}
+	return once
 }
 
 func valueItem(v int) item { return item{lo: v, hi: v, step: 1, form: formValue} }
