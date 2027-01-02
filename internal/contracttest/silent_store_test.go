@@ -1,5 +1,3 @@
-//go:build go1.25
-
 package contracttest
 
 import (
@@ -7,7 +5,6 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -16,12 +13,14 @@ import (
 )
 
 // slowStore needs a time for each write that comes once it is slow, and gives it up when
-// its ctx ends, as a database driver does.
+// its ctx ends, as a database driver does. The time is real: RunInline holds a mutex while
+// it saves, and the clock of a synctest bubble stands still for who waits at a mutex.
 type slowStore struct {
 	journal.InlineStore
 	isSlow atomic.Bool
 	takes  time.Duration
-	on     string // the one call that is slow
+	on     string        // the one call that is slow
+	let    chan struct{} // closed when the test gives up
 }
 
 func (s *slowStore) wait(ctx context.Context, what string) error {
@@ -30,6 +29,8 @@ func (s *slowStore) wait(ctx context.Context, what string) error {
 	}
 	select {
 	case <-time.After(s.takes):
+		return nil
+	case <-s.let:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -70,65 +71,69 @@ func (c slowCodec) Marshal(ctx context.Context, i journal.CodecInfo, v any) ([]b
 // Once its ctx has ended, RunInline waits ten seconds more for a call of its store or its
 // codec, and no longer. While its ctx lives it waits as long as they take.
 func TestRunInlineLeavesASilentStore(t *testing.T) {
-	const ever = 5 * time.Minute // longer than any case waits
+	const (
+		ever  = time.Hour
+		brief = 2 * time.Second
+		long  = 12 * time.Second // more than who has stopped gets
+		most  = time.Minute      // for a RunInline that returns at all
+	)
 	for _, c := range []struct {
 		name  string
 		on    string
 		takes time.Duration
 		stops bool // the caller stops while the call is at work
 		saved bool // the call is done for the next RunInline
-		most  time.Duration
 	}{
-		{"the save of a call", "Put", ever, true, false, time.Minute},
-		{"the end of the run", "Settle", ever, true, true, time.Minute},
-		{"the codec", "Marshal", ever, true, false, time.Minute},
-		{"a slow save is waited for", "Put", 5 * time.Second, true, true, time.Minute},
-		{"a slow end is waited for", "Settle", 5 * time.Second, true, true, time.Minute},
-		{"nobody stops it", "Put", ever, false, true, 2 * ever},
+		{"the save of a call", "Put", ever, true, false},
+		{"the end of the run", "Settle", ever, true, true},
+		{"the codec", "Marshal", ever, true, false},
+		{"a slow save is waited for", "Put", brief, true, true},
+		{"a slow end is waited for", "Settle", brief, true, true},
+		{"nobody stops it", "Put", long, false, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				st := &slowStore{takes: c.takes, on: c.on}
-				mem := journal.NewMemoryJournal()
-				st.InlineStore = mem
-				ctx, stop := context.WithCancel(t.Context())
-				defer stop()
-				charges := 0
-				fl := workflow.Define("slow", func(ctx workflow.Ctx, _ string) (string, error) {
-					return workflow.Run(ctx, "charge", func(context.Context) (string, error) {
-						if charges++; charges == 1 {
-							st.isSlow.Store(true)
-							if c.stops {
-								stop()
-							}
+			t.Parallel()
+			st := &slowStore{takes: c.takes, on: c.on, let: make(chan struct{})}
+			mem := journal.NewMemoryJournal()
+			st.InlineStore = mem
+			ctx, stop := context.WithCancel(t.Context())
+			defer stop()
+			charges := 0
+			fl := workflow.Define("slow", func(ctx workflow.Ctx, _ string) (string, error) {
+				return workflow.Run(ctx, "charge", func(context.Context) (string, error) {
+					if charges++; charges == 1 {
+						st.isSlow.Store(true)
+						if c.stops {
+							stop()
 						}
-						return "paid", nil
-					})
+					}
+					return "paid", nil
 				})
-				over := make(chan error, 1)
-				go func() {
-					_, err := workflow.RunInline(ctx, fl, "ann", workflow.Store(journal.WithCodec(st, slowCodec{hostkit.JSON, st})), workflow.RunIDOf("ann"))
-					over <- err
-				}()
-				var err error
-				select {
-				case err = <-over:
-				case <-time.After(c.most):
-					t.Errorf("RunInline has not returned %v after its caller stopped", c.most)
-					err = <-over // the time of a bubble stands still once its test is over
-				}
-				if c.stops && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) || !c.stops && err != nil {
-					t.Fatalf("RunInline says %v", err)
-				}
-				v, err := mem.View(t.Context(), "ann")
-				if err != nil {
-					t.Fatal(err)
-				}
-				saved := len(v.Records) == 1 && v.Records[0].Status == journal.StatusDone
-				if saved != c.saved {
-					t.Errorf("the call was saved: %v, want %v: %+v", saved, c.saved, v.Records)
-				}
 			})
+			over := make(chan error, 1)
+			go func() {
+				_, err := workflow.RunInline(ctx, fl, "ann", workflow.Store(journal.WithCodec(st, slowCodec{hostkit.JSON, st})), workflow.RunIDOf("ann"))
+				over <- err
+			}()
+			var err error
+			select {
+			case err = <-over:
+			case <-time.After(most):
+				t.Errorf("RunInline has not returned %v after its caller stopped", most)
+				close(st.let)
+				err = <-over
+			}
+			if c.stops && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) || !c.stops && err != nil {
+				t.Fatalf("RunInline says %v", err)
+			}
+			v, err := mem.View(t.Context(), "ann")
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := len(v.Records) == 1 && v.Records[0].Status == journal.StatusDone
+			if saved != c.saved {
+				t.Errorf("the call was saved: %v, want %v: %+v", saved, c.saved, v.Records)
+			}
 		})
 	}
 }
