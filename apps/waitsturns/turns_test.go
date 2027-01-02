@@ -13,7 +13,7 @@ import (
 
 // TestTurns/<load>/<lock>/<apps>/<plain or race> plays one group of package waits.
 func TestTurns(t *testing.T) {
-	for _, load := range []string{"signals", "small", "slots", "two", "all"} {
+	for _, load := range []string{"signals", "small", "slots", "two", "nobody", "all"} {
 		for _, lock := range []string{"deferred", "immediate", "any"} {
 			for apps, which := range map[string]string{"beside": "same|handle|process|seldom", "crowd": "crowd", "alone": "none"} {
 				for kind, race := range map[string]string{"plain": "false", "race": "true"} {

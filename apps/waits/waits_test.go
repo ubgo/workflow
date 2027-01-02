@@ -246,6 +246,8 @@ func play(t *testing.T, load, app, lock string) {
 		flow, runs = sale, 1
 	case "slots":
 		flow, runs = long, 60
+	case "nobody":
+		runs = 0
 	}
 	if os.Getenv("WAITS_LONG") != "" { // a mend that acts every few seconds has to act in each play
 		switch load {
@@ -288,12 +290,14 @@ func play(t *testing.T, load, app, lock string) {
 			}
 		}
 	}
-	leave, err := w.work(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if load != "nobody" { // else the writers of the app have the file for themselves
+		leave, err := w.work(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer leave()
+		defer cancel()
 	}
-	defer leave()
-	defer cancel()
 	if load == "two" {
 		other := begin(t, "worker", path, lock, "")
 		defer func() { other.in.Close(); _ = other.cmd.Wait() }()
@@ -368,6 +372,9 @@ func play(t *testing.T, load, app, lock string) {
 			t.Fatal(err)
 		}
 	}
+	if load == "nobody" {
+		time.Sleep(10 * time.Second)
+	}
 	wall := time.Since(began)
 	close(stop)
 	if far != nil {
@@ -393,12 +400,13 @@ func play(t *testing.T, load, app, lock string) {
 
 func TestWaits(t *testing.T) {
 	for _, lock := range []string{"&_txlock=deferred", "&_txlock=immediate"} {
-		for _, load := range []string{"signals", "small", "slots", "two"} {
+		for _, load := range []string{"signals", "small", "slots", "two", "nobody"} {
 			if strings.HasSuffix(lock, "immediate") && (load == "slots" || load == "two") {
 				continue
 			}
 			for _, app := range []string{"none", "same", "handle", "process", "seldom", "crowd"} {
-				if app == "crowd" && load != "small" || app == "seldom" && load == "signals" {
+				switch {
+				case load == "nobody" && app != "crowd", app == "crowd" && load != "small" && load != "nobody", app == "seldom" && load == "signals":
 					continue
 				}
 				t.Run(load+"/"+app+"/"+lock[9:], func(t *testing.T) { play(t, load, app, lock) })
