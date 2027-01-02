@@ -298,7 +298,7 @@ func (c *brokenClock) Now() time.Time {
 // TestPanicInAWriteLetsGo: what panics, or ends its goroutine, inside a read or a write
 // of the store reaches the caller, and leaves neither its transaction nor its place at
 // the gate taken: the next write goes on, with a pool of one. Here it is the app's clock,
-// at each place where a create and a claim ask it. A log handler that panics is caught
+// at each place where a create, a claim and a cancel of many, which reads first, ask it. A log handler that panics is caught
 // (TestABrokenLogHandlerStopsNoClaim).
 func TestPanicInAWriteLetsGo(t *testing.T) {
 	const broke = "a broken clock"
@@ -319,7 +319,11 @@ func TestPanicInAWriteLetsGo(t *testing.T) {
 				}
 				create := func() error { _, err := be.Create(ctx, planRun()); return err }
 				claim := func() error { _, _, err := be.Claim(ctx, planClaim(1)); return err }
-				for name, call := range map[string]func() error{"create": create, "claim": claim} {
+				cancelAll := func() error {
+					_, _, err := be.CancelMatching(ctx, backend.RunQuery{Flow: "plan"})
+					return err
+				}
+				for name, call := range map[string]func() error{"create": create, "claim": claim, "cancel": cancelAll} {
 					inTx = 0
 					for n := int64(1); ; n++ {
 						var err error
