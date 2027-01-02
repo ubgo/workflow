@@ -3,7 +3,7 @@
 // the code of docs/start/workers.md.
 package main
 
-//lint:file-ignore U1000 the guide shows openPostgres
+//lint:file-ignore U1000 the guide shows openPostgres and appWrite
 
 import (
 	"bufio"
@@ -158,6 +158,38 @@ func openSQLite(path string, opts ...sqlstore.Option) (*sqlstore.Store, error) {
 		return nil, err
 	}
 	return sqlstore.Open(db, sqlite.Dialect{}, opts...)
+}
+
+// snippet:end
+
+// snippet:app-write
+// appWrite runs fn in a transaction of the app's own, and all of it again when the
+// SQLite file was busy for the whole busy_timeout.
+func appWrite(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
+	once := func() error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback() // after a commit it does nothing
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	for try := 1; ; try++ {
+		err := once()
+		var sqliteErr interface{ Code() int }
+		busy := errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == 5 // SQLITE_BUSY
+		if !busy || try == 5 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(try) * 50 * time.Millisecond):
+		}
+	}
 }
 
 // snippet:end

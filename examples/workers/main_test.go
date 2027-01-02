@@ -502,3 +502,44 @@ func TestStartOnce(t *testing.T) {
 		t.Errorf("another order under the key: %v, want ErrKeyConflict", err)
 	}
 }
+
+// TestAppWriteTriesAgain: a write that the busy file refused runs again from its start, and
+// is saved once. One that fails for a reason of its own does not run again.
+func TestAppWriteTriesAgain(t *testing.T) {
+	ctx := t.Context()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "shop.db")+"?_pragma=busy_timeout(1)&_pragma=journal_mode(WAL)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(ctx, "CREATE TABLE orders (id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Rollback()
+	if _, err := other.ExecContext(ctx, "INSERT INTO orders VALUES (1)"); err != nil { // it has the write lock now
+		t.Fatal(err)
+	}
+	tries := 0
+	err = appWrite(ctx, db, func(tx *sql.Tx) error {
+		if tries++; tries == 2 {
+			if err := other.Rollback(); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO orders VALUES (2)")
+		return err
+	})
+	var n int
+	if rerr := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM orders").Scan(&n); err != nil || rerr != nil || tries != 2 || n != 1 {
+		t.Fatalf("%d tries, %v; %d rows, %v; want 2 tries and 1 row", tries, err, n, rerr)
+	}
+	own := errors.New("sold out")
+	tries = 0
+	if err := appWrite(ctx, db, func(*sql.Tx) error { tries++; return own }); !errors.Is(err, own) || tries != 1 {
+		t.Fatalf("%v after %d tries, want its own error after one", err, tries)
+	}
+}
