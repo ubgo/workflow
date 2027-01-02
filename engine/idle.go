@@ -223,7 +223,7 @@ func (e *Engine) listen(ctx context.Context) {
 			return
 		}
 		if leftOut, ok := failed.line(); ok {
-			e.logf(slog.LevelWarn, "the backend's notifier stopped; listening again after each poll", "err", err, "left out", leftOut)
+			e.logf(slog.LevelWarn, "the backend's notifier stopped; listening again after each poll", "err", err, "left_out", leftOut)
 		}
 		t := e.opt.clock.NewTimer(e.opt.poll)
 		select {

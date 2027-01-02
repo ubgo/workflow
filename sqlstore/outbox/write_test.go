@@ -48,7 +48,7 @@ type anyInput struct {
 type takingHost struct{ workflow.Host }
 
 func (takingHost) Start(context.Context, workflow.StartRequest) (workflow.RunRef, error) {
-	return workflow.RunRef{}, nil
+	return workflow.RunRef{ID: "r"}, nil
 }
 
 // TestWriteRefusesWhatStartRefuses: what the JSON of an input no longer shows, a secret

@@ -79,7 +79,7 @@ func TestReleaseOutlivesTheRelaysCtx(t *testing.T) {
 			start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
 				starts++
 				cancel()
-				return workflow.RunRef{}, startErr
+				return workflow.RunRef{Flow: "f", ID: "r"}, startErr
 			}
 			r := &Relay{o: o, timeout: time.Second, routes: map[string]Route{"f": {start: start}}}
 			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}}
@@ -120,7 +120,7 @@ func TestAFailedWriteGivesTheRestBack(t *testing.T) {
 			starts := 0
 			start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
 				starts++
-				return workflow.RunRef{}, c.startErr
+				return workflow.RunRef{Flow: "f", ID: "r"}, c.startErr
 			}
 			r := &Relay{o: o, timeout: time.Second, host: noRuns{}, routes: map[string]Route{"f": {start: start}}}
 			batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}, {id: "c", flow: "f", labels: "{}"}}
@@ -162,7 +162,7 @@ func TestARelayWithoutTheLeaseTellsNobody(t *testing.T) {
 					t.Fatal(err)
 				}
 				start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
-					return workflow.RunRef{}, c.startErr
+					return workflow.RunRef{Flow: "f", ID: "r"}, c.startErr
 				}
 				told := 0
 				hear := func(context.Context, DeadEntry, error) { told++ }
