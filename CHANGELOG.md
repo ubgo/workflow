@@ -543,6 +543,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore`: a free slot of a limit that was offered to a run whose timeout had ended before it was due went to nobody when that run ended. The runs behind it waited until something else changed the limit, or their own time to ask again. The next one gets the slot now.
 - `sqlstore/outbox`: a relay that stood still, in a suspended machine for one, for longer than the host keeps ended runs could start an entry a second time. It renews its lease first now, and passes over an entry that another relay had.
 - `sqlstore`, `sqlstore/outbox`, `admin`, `sentry`: a log handler of the app that panics loses its line and nothing else, as in the engine. In the store it failed the claim of every run while one run could not be read.
+- `undo`: the plan for a run with thousands of calls that nobody knows took minutes, 5 and a half for 2,000 of them, since it asked about a reset from each. It takes less than a second now, and says the same.
 
 ## [0.3.0, every module] - not released yet
 

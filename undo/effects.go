@@ -272,7 +272,7 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 		out := w.byHand()
 		// Without a key, asking again could do it twice. After a refund that may have worked, a yes
 		// under the same key is about a charge that is back.
-		if r.Keyed && r.oldAttempt == 0 && covered.state == "" && w.takesReset(r.Key) {
+		if r.Keyed && r.oldAttempt == 0 && covered.state == "" && w.takesReset(r) {
 			out = "reset the run from there, so that it asks again under the same key, while the provider still knows that key, or " + w.byHand()
 		}
 		why := r.Action + ", " + string(r.Status) + ": nobody knows whether it happened"
@@ -301,15 +301,50 @@ func (w *runPlanner) planTry(r callRecord, covered compensation) error {
 	return nil
 }
 
-// takesReset reports whether the run takes a reset from that call: a cancelled one takes none,
-// nor does one that only goes forward. Below a cancelled target a reset helps nobody: no run takes
-// the answer.
-func (w *runPlanner) takesReset(call string) bool {
+// takesReset reports whether the run takes a reset from call r of its current attempt: a cancelled
+// one takes none, nor does one that only goes forward. Below a cancelled target a reset helps
+// nobody: no run takes the answer. Where nothing between two calls matters to a reset
+// (resetMarks) it takes one from both or from neither, and is asked once: a run may have
+// thousands of calls, and each plan of a reset reads them all.
+func (w *runPlanner) takesReset(r callRecord) bool {
 	if w.cancelled {
 		return false
 	}
-	_, err := journal.PlanReset(w.view, journal.ResetRequest{From: call}, w.read)
-	return err == nil
+	if w.resets == nil {
+		w.resets, w.marks = map[int]bool{}, w.resetMarks()
+	}
+	place, isMark := slices.BinarySearch(w.marks, r.Seq)
+	takes, asked := w.resets[place]
+	if !asked || isMark {
+		_, err := journal.PlanReset(w.view, journal.ResetRequest{From: r.Key}, w.read)
+		takes = err == nil
+	}
+	if !isMark {
+		w.resets[place] = takes
+	}
+	return takes
+}
+
+// resetMarks are the places, in order, of the calls of the current attempt whose being kept or
+// made again may decide whether the run takes a reset: what gives something back or was given
+// back, what has a child or had one, and where the run is itself part of giving back, what has no key.
+func (w *runPlanner) resetMarks() []int64 {
+	matters := map[string]bool{}
+	for _, r := range w.calls {
+		if r.Compensates != "" {
+			matters[r.Compensates] = true
+		}
+		if r.Compensates != "" || r.compensates || r.Kind == journal.KindCall || r.Kind == journal.KindSpawn {
+			matters[r.Key] = true // also when only an older attempt had it there
+		}
+	}
+	var out []int64
+	for _, r := range w.calls {
+		if r.oldAttempt == 0 && (matters[r.Key] || w.view.GivesBack() && !r.Keyed) {
+			out = append(out, r.Seq)
+		}
+	}
+	return out // w.calls are in this order
 }
 
 // refusedOf says which compensation in the run's own flow was refused for effect r, ""

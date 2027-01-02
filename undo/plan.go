@@ -241,6 +241,8 @@ type runPlanner struct {
 	prefix string // before the name of each of its effects: "" in the target, "pay#0/" in a child
 	calls  []callRecord
 	placed []placedEffects
+	marks  []int64      // resetMarks, once resets is there
+	resets map[int]bool // takesReset for the calls after that many marks
 }
 
 // walk plans one run: its own Do effects and, at the place of the Call or
