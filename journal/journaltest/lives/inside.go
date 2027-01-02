@@ -401,6 +401,9 @@ func (m *insideLife) act(a insideAct) {
 			m.resets(n, -1)
 		}
 		note(err == nil, err)
+		if now, verr := m.st.View(bg, v.Run); verr == nil && now.Attempt > v.Attempt && (errors.Is(err, workflow.ErrMisuse) || errors.Is(err, journal.ErrNotFound)) {
+			return // somebody else reset it at the same moment, and its new attempt has not come to that call
+		}
 		m.holdRefusal(a, v.Run, err)
 		return
 	}
