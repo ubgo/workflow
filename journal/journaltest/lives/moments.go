@@ -373,8 +373,10 @@ func (m *momentLife) runOf(id workflow.RunID) *momentRun {
 	return nil
 }
 
-// works takes its time, and ends early only when it listens and is told to stop.
-func works(ctx context.Context, d time.Duration, listens bool) error {
+var errLifeOver = errors.New("the life is over")
+
+// works takes its time, and ends early only when it listens and is told to stop, or the life is over.
+func (m *momentLife) works(ctx context.Context, d time.Duration, listens bool) error {
 	if d == 0 {
 		return nil
 	}
@@ -389,6 +391,8 @@ func works(ctx context.Context, d time.Duration, listens bool) error {
 		return nil
 	case <-stop:
 		return context.Cause(ctx)
+	case <-m.over:
+		return errLifeOver
 	}
 }
 
@@ -444,7 +448,7 @@ func (b momentBank) Run(ctx context.Context, item momentItem) (string, error) {
 	})
 	defer m.locked(func() { m.charging-- })
 	m.at(AtCharge)
-	if err := works(ctx, m.plan[item.Round].charge, true); err != nil {
+	if err := m.works(ctx, m.plan[item.Round].charge, true); err != nil {
 		return "", err
 	}
 	m.locked(func() { m.makes(aCharge, m.charges, item, key) })
@@ -474,7 +478,7 @@ func (b momentToll) Run(ctx context.Context, item momentItem) (string, error) {
 		m.charging++
 	})
 	defer m.locked(func() { m.charging-- })
-	if err := works(ctx, takes, false); err != nil {
+	if err := m.works(ctx, takes, false); err != nil {
 		return "", err
 	}
 	m.locked(func() { m.makes(aToll, m.tolls, item, key) })
@@ -517,7 +521,7 @@ func (d momentDepot) Run(ctx context.Context, item momentItem) (string, error) {
 	if isClosed {
 		return "", workflow.Permanent(errDepotClosed)
 	}
-	if err := works(ctx, plan.ship, !plan.stubborn); err != nil {
+	if err := m.works(ctx, plan.ship, !plan.stubborn); err != nil {
 		return "", err
 	}
 	m.locked(func() { m.makes(aParcel, m.parcels, item, key) })
