@@ -60,6 +60,11 @@ func MomentSQLStories() []string {
 	return []string{momentMissed, momentAgain, momentGone, momentRepaired, momentDone, momentUndone, momentRelease, momentPrune, insideDeath}
 }
 
+const (
+	orderAfterPrune  = "after a prune"
+	orderBesidePrune = "beside a prune"
+)
+
 // momentTime is the time that a round gives its child, in units of the life.
 const momentTime = 10
 
@@ -131,6 +136,7 @@ type momentLife struct {
 	letters  []time.Duration // when they come, after the start
 	byRef    bool            // a later order names no version
 	tail     int             // an order ends when it has heard as many
+	later    string          // whether the customer orders once more when all is over, and the old order deleted
 	over     chan struct{}
 	beside   sync.WaitGroup // the letters, and what comes at one moment with another thing
 	starting sync.Mutex     // one customer orders at a time
@@ -166,7 +172,7 @@ var momentLetters = workflow.NewSignal[int]("letter")
 func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host func(at func(InsidePoint)) MomentHost) Life {
 	r := rand.New(rand.NewSource(seed))
 	m := &momentLife{
-		TB: t, st: st, unit: unit, keep: r.Intn(3) == 0, carries: r.Intn(3) > 0, tail: r.Intn(4), byRef: r.Intn(2) == 0, over: make(chan struct{}),
+		TB: t, st: st, unit: unit, keep: r.Intn(3) == 0, carries: r.Intn(3) > 0, tail: r.Intn(4), later: pick(r, "", orderAfterPrune, orderBesidePrune), byRef: r.Intn(2) == 0, over: make(chan struct{}),
 		times: map[InsidePoint]int{}, charges: map[string]*momentEffect{}, parcels: map[string]*momentEffect{},
 		closed: map[momentItem]bool{}, shipping: map[momentItem]int{}, count: map[string]int{},
 	}
@@ -188,8 +194,8 @@ func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 		a.what = pick(r, momentActs...)
 		m.acts = append(m.acts, a)
 	}
-	m.say("seed %d: the key is kept: %v; rounds %+v; the new release takes over: %v; letters %v, and the end after %d; acts %+v",
-		seed, m.keep, m.plan, m.carries, m.letters, m.tail, m.acts)
+	m.say("seed %d: the key is kept: %v; rounds %+v; the new release takes over: %v; letters %v, and the end after %d; acts %+v; the customer orders once more: %q",
+		seed, m.keep, m.plan, m.carries, m.letters, m.tail, m.acts, m.later)
 	m.host = host(m.at)
 	m.play()
 	m.stop()

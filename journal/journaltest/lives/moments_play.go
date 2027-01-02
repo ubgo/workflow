@@ -230,13 +230,21 @@ func (m *momentLife) play() {
 			if isQuiet = isQuiet && m.charging == 0; !isQuiet {
 				quiet = 0
 			}
-			if quiet++; tick > 100 {
+			if isQuiet {
+				quiet++
+			}
+			if tick > 200 {
 				m.lie("an order comes to no end", "%d orders", len(m.runs))
 			}
 			isLie = m.fault != ""
 		})
 		if isLie {
 			return
+		}
+		if quiet == 2 && m.later != "" {
+			m.ordersAgain()
+			m.later = ""
+			quiet = 0
 		}
 		if tick == 20 { // from now on some worker has each version
 			if err := m.changeRelease(2); err != nil {
@@ -275,7 +283,7 @@ func (m *momentLife) look(o *momentRun) bool {
 	}
 	switch v.Status {
 	case journal.RunDone, journal.RunCancelled:
-		return true
+		return m.childrenStopped(v)
 	case journal.RunFailed:
 		if v.Err == nil || !strings.Contains(v.Err.Msg, errDepotClosed.Error()) {
 			m.locked(func() { m.lie("an order ends on an error that nothing in it made", "%+v", v.Err) })
@@ -286,7 +294,7 @@ func (m *momentLife) look(o *momentRun) bool {
 			m.say("%s is repaired: %v", o.id, err)
 			if err == nil {
 				m.count[momentRepaired]++
-			} else if !errors.Is(err, workflow.ErrRunEnded) {
+			} else if !errors.Is(err, workflow.ErrRunEnded) && !(o.isCancelled && errors.Is(err, journal.ErrLeaseLost)) {
 				m.lie("a failed order cannot be repaired", "%v", err)
 			}
 		})
@@ -300,6 +308,46 @@ func (m *momentLife) look(o *momentRun) bool {
 	return false
 }
 
+// childrenStopped reports whether the children of every round are over, those that a dead worker had too.
+func (m *momentLife) childrenStopped(v journal.View) bool {
+	all := slices.Clone(v.Children)
+	for _, p := range v.Past {
+		all = append(all, p.Children...)
+	}
+	for _, l := range all {
+		kid, err := m.st.View(bg, l.Run)
+		if err != nil && !errors.Is(err, journal.ErrNotFound) {
+			m.Fatal(err)
+		}
+		if err == nil && !kid.Status.Stopped() {
+			return false
+		}
+	}
+	return true
+}
+
+// ordersAgain has the customer order just as the order before is deleted, or after it.
+func (m *momentLife) ordersAgain() {
+	prune := func() {
+		if err := m.host.Prune(); err != nil {
+			m.Error(err)
+		}
+	}
+	if m.later == orderAfterPrune {
+		prune()
+		m.start()
+		return
+	}
+	m.locked(func() { m.count[momentTogether]++ })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		prune()
+	}()
+	m.start()
+	<-done
+}
+
 // holdOrder holds an order that is over to what was done.
 func (m *momentLife) holdOrder(o *momentRun) {
 	v, err := m.st.View(bg, o.id)
@@ -310,6 +358,7 @@ func (m *momentLife) holdOrder(o *momentRun) {
 	if err != nil {
 		m.Fatal(err)
 	}
+	isSure := false
 	if v.Status == journal.RunDone {
 		var s MomentState
 		if err := json.Unmarshal(v.Output, &s); err != nil {
@@ -319,6 +368,7 @@ func (m *momentLife) holdOrder(o *momentRun) {
 			m.say("%s is done: %+v", o.id, s)
 			m.holdDone(o, s)
 			m.holdTimes(v)
+			isSure = !slices.ContainsFunc(s.Rounds, func(r momentRound) bool { return r.Parcel == "" })
 		})
 	} else {
 		m.locked(func() {
@@ -327,7 +377,7 @@ func (m *momentLife) holdOrder(o *momentRun) {
 			}
 		})
 	}
-	m.undoes(o, v.Status)
+	m.undoes(o, v.Status, isSure)
 }
 
 // holdDeleted holds one that was deleted: only one that is over is. m.mu is held.
@@ -433,8 +483,8 @@ func (m *momentLife) isInput(b []byte, item momentItem) bool {
 	return json.Unmarshal(b, &is) == nil && is == item
 }
 
-// undoes gives an order back. When undo says that it did, nothing of the order stands.
-func (m *momentLife) undoes(o *momentRun, status journal.RunStatus) {
+// undoes gives an order back. It is sure when the order heard of every parcel. When undo says that it did, nothing of the order stands.
+func (m *momentLife) undoes(o *momentRun, status journal.RunStatus, isSure bool) {
 	bank, _ := undo.Undoable(momentBank{m})
 	depot, _ := undo.Undoable(momentDepot{m})
 	_, err := undo.Run(bg, m.st, o.id, []undo.Action{bank, depot})
@@ -444,7 +494,9 @@ func (m *momentLife) undoes(o *momentRun, status journal.RunStatus) {
 	switch {
 	case errors.Is(err, undo.ErrNotCovered):
 		if status == journal.RunDone {
-			m.count[momentRefused]++
+			if m.count[momentRefused]++; isSure {
+				m.lie("undo asks a person, and nothing is in doubt", "%v", err)
+			}
 		}
 		return
 	case err != nil:
