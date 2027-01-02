@@ -98,19 +98,20 @@ type crowdRun struct {
 
 // crowd is one life of a key and the runs that want it.
 type crowd struct {
-	t      *testing.T
-	ctx    context.Context
-	rnd    *rand.Rand
-	be     crowdStore
-	clk    *clock.Fake
-	told   map[string]int
-	log    []string
-	places int
-	key    string
-	served []string // flows
-	alone  string   // the flow that nobody serves
-	paused string
-	most   backend.Limit
+	t       *testing.T
+	ctx     context.Context
+	rnd     *rand.Rand
+	be      crowdStore
+	clk     *clock.Fake
+	told    map[string]int
+	log     []string
+	places  int
+	key     string
+	served  []string // flows
+	alone   string   // the flow that nobody serves
+	paused  string
+	isMixed bool // the runs that start are of all three flows
+	most    backend.Limit
 
 	mu   sync.Mutex // guards runs while several workers are at it
 	runs map[workflow.RunID]*crowdRun
@@ -126,11 +127,15 @@ func newCrowd(t *testing.T, be crowdStore, clk *clock.Fake, seed uint64, places 
 func (c *crowd) note(f string, args ...any) { c.log = append(c.log, fmt.Sprintf(f, args...)) }
 
 func (c *crowd) play(steps int) {
-	c.setLimit(backend.MaxRuns(0))
-	c.start(c.places/2 + 30)
-	c.quiet() // all of them wait
-	c.start(c.places/2 + 30)
-	c.setLimit(backend.MaxRuns(c.places))
+	c.opens(backend.NoLimit)
+	c.opens(backend.MaxRuns(1000))
+	c.end(len(c.runs))
+	c.opens(backend.MaxRuns(c.places))
+	c.start(crowdOffers + 60)
+	c.setLimit(backend.MaxRuns(1000))
+	c.die(crowdOffers)
+	c.quiet()
+	c.isMixed = true
 	for i := range steps {
 		oneOf(c.rnd, i, []op{
 			{12, "start", func(int) { c.start(1 + c.rnd.IntN(20)) }},
@@ -152,6 +157,18 @@ func (c *crowd) play(steps int) {
 	c.finish()
 }
 
+// opens has more runs of one flow wait for a closed key than one write offers, and opens it. Nobody else waits, no run
+// ends, and no time passes: only the admissions themselves bring the later ones in.
+func (c *crowd) opens(l backend.Limit) {
+	c.end(len(c.runs))
+	c.setLimit(backend.MaxRuns(0))
+	c.start(max(c.places, crowdOffers) + 60)
+	c.quiet()
+	if c.setLimit(l); !c.t.Failed() {
+		c.rest()
+	}
+}
+
 func (c *crowd) someLimit() backend.Limit {
 	if c.rnd.IntN(6) == 0 {
 		c.told[crowdLifted]++
@@ -168,18 +185,15 @@ func (c *crowd) setLimit(l backend.Limit) {
 	c.most = l
 }
 
-// start makes n runs: most of them of the first flow.
+// start makes n runs.
 func (c *crowd) start(n int) {
 	c.note("%d runs start", n)
 	var news []backend.NewRun
 	for range n {
 		c.made++
 		r := &crowdRun{id: workflow.RunID(fmt.Sprintf("%s-%05d", c.key, c.made)), flow: c.served[0]}
-		switch c.rnd.IntN(8) {
-		case 0:
-			r.flow = c.alone
-		case 1, 2:
-			r.flow = c.served[1]
+		if c.isMixed {
+			r.flow = []string{c.alone, c.served[1], c.served[1], c.served[0]}[c.rnd.IntN(4)]
 		}
 		c.runs[r.id] = r
 		news = append(news, backend.NewRun{ID: r.id, Instance: "i" + string(r.id), Flow: r.flow, Input: []byte(`1`), InputFP: "1",
@@ -279,7 +293,13 @@ func (c *crowd) end(n int) {
 
 // die has a worker take up to n runs, and nobody hears of it again. The others look for work meanwhile.
 func (c *crowd) die(n int) {
-	cs := c.claim(n, c.served)
+	var cs []backend.Claimed
+	for len(cs) < n {
+		more := c.claim(n-len(cs), c.served)
+		if cs = append(cs, more...); len(more) == 0 {
+			break
+		}
+	}
 	for _, x := range cs {
 		r := c.runs[x.Row.ID]
 		r.lease, r.isDead = nil, !r.isIn
@@ -287,7 +307,7 @@ func (c *crowd) die(n int) {
 	if c.note("a worker dies with %d runs", len(cs)); len(cs) > 0 {
 		c.told[crowdDied]++
 	}
-	if len(cs) == crowdOffers {
+	if len(cs) >= crowdOffers {
 		c.told[crowdDiedMany]++
 	}
 	if c.rnd.IntN(2) == 0 {
