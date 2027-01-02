@@ -72,7 +72,7 @@ func workOfGone(run RunID) string { return "the work of run " + string(run) }
 func (s Stand) known() string {
 	switch d := s.doubt(); {
 	case d == DoubtUndo:
-		return string(EffectUndoBegan)
+		return string(EffectUndoBegan) + s.in.perhapsTwice(s.Record)
 	case s.happened() && d == DoubtRefund:
 		return "is done" + s.in.perhapsTwice(s.Record) + ", and may have been given back"
 	case s.happened():
