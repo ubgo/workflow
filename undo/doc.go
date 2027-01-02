@@ -113,7 +113,8 @@
 //
 //   - In Effects, not Undone: Plan knows of no give-back that ended. With Began one may
 //     have worked. Call [Run], and never give it back by hand: only Run asks again under the
-//     same key. To keep it and finish the work, reset the run. That is refused when an undo of it began.
+//     same key. To keep it and finish the work, reset the run. That is refused when an undo
+//     of it began.
 //   - In Effects, with Stuck: Run stops there, and Stuck says what to do.
 //   - In Effects and Undone, or in GivenBack: it is back. Do nothing, but where GivenBack has a
 //     Doubt: then it may be back twice, so ask the provider.

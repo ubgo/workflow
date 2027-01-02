@@ -22,11 +22,12 @@ import (
 	"github.com/ubgo/workflow/sqlstore/enginetest"
 )
 
-// TestNoPlaceIsForgottenInACrowd has more runs wait for one limit key than it has places, under caps
-// from 1 to 1,000, which a person raises, lowers and lifts. The runs are of two flows that workers
-// serve and of one that none does. Workers die with runs they took, several work at one time, and
-// waiters are cancelled or held by an operator. A model of a few lines says who is let in, and each
-// time the workers find nothing more to take, no run may wait beside a free place.
+// TestNoPlaceIsForgottenInACrowd has more runs wait for one limit key than it has places, under
+// caps from 1 to 1,000, which a person raises, lowers and lifts. The runs are of two flows that
+// workers serve and of one that none does. Workers die with runs they took, several work at one
+// time, and waiters are cancelled or held by an operator. A model of a few lines says who is
+// let in, and each time the workers find nothing more to take, no run may wait beside a free
+// place.
 func TestNoPlaceIsForgottenInACrowd(t *testing.T) {
 	play := func(t *testing.T, be crowdStore, clk *clock.Fake, each int) {
 		told := map[string]int{}
@@ -157,8 +158,9 @@ func (c *crowd) play(steps int) {
 	c.finish()
 }
 
-// opens has more runs of one flow wait for a closed key than one write offers, and opens it. Nobody else waits, no run
-// ends, and no time passes: only the admissions themselves bring the later ones in.
+// opens has more runs of one flow wait for a closed key than one write offers, and opens it.
+// Nobody else waits, no run ends, and no time passes: only the admissions themselves bring the
+// later ones in.
 func (c *crowd) opens(l backend.Limit) {
 	c.end(len(c.runs))
 	c.setLimit(backend.MaxRuns(0))
@@ -291,7 +293,8 @@ func (c *crowd) end(n int) {
 	}
 }
 
-// die has a worker take up to n runs, and nobody hears of it again. The others look for work meanwhile.
+// die has a worker take up to n runs, and nobody hears of it again. The others look for work
+// meanwhile.
 func (c *crowd) die(n int) {
 	var cs []backend.Claimed
 	for len(cs) < n {
@@ -344,8 +347,9 @@ func (c *crowd) pause() {
 	}
 }
 
-// race has several workers take runs, let them in and end some of them at one time, while the cap changes between
-// two numbers. Which run gets in is open. Never are more in than the larger one allows.
+// race has several workers take runs, let them in and end some of them at one time, while the
+// cap changes between two numbers. Which run gets in is open. Never are more in than the larger
+// one allows.
 func (c *crowd) race() {
 	before, was, most := c.in(), c.most, c.someLimit()
 	waiters := c.pick(10, func(r *crowdRun) bool {
@@ -395,8 +399,8 @@ func (c *crowd) race() {
 	c.rest()
 }
 
-// rest lets the workers take what there is, until a claim finds nothing. No time passes. Then no run of a flow they
-// serve waits beside a free place.
+// rest lets the workers take what there is, until a claim finds nothing. No time passes. Then
+// no run of a flow they serve waits beside a free place.
 func (c *crowd) rest() {
 	c.note("the workers take all there is")
 	maps.DeleteFunc(c.runs, func(_ workflow.RunID, r *crowdRun) bool { return r.isOver })
