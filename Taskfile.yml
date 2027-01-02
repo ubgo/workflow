@@ -71,7 +71,7 @@ tasks:
     cmds: ['WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -v -timeout 60m -run "^Test(EveryWord|BranchesAtOneTime)" ./internal/contracttest']
 
   test:money:
-    desc: Play every story of who gives money back (undo), without the race detector - PART=1/12 is the first of twelve shares, which have each story once; all take about seven and a half hours on four cores
+    desc: Play every story of who gives money back (undo), without the race detector - PART=1/15 is the first of fifteen shares, which have each story once; all take about seven and a half hours on four cores
     cmds: ['WF_STORIES=all WF_PART={{.PART | default "1/1"}} {{.LOCK}} go test -v -timeout 600m -run "^TestMoneyIsGivenBackOnce$" ./undo']
 
   test:plans:
