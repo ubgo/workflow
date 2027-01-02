@@ -108,7 +108,8 @@ func (a *Admin) Move(ctx context.Context, id workflow.RunID, version int) error 
 // then refused with journal.ErrNotWaiting, and not kept for the next wait. A signal
 // that the flow does not accept returns workflow.ErrUnknownSignal, but only when
 // this process has the flow's body to ask; otherwise it is kept with the run and
-// never taken.
+// never taken. What its type cannot read is workflow.ErrDecode, by the same body, such as one
+// without a field that is `workflow:"required"`; see Deliver of engine.Engine.
 func (a *Admin) Send(ctx context.Context, id workflow.RunID, signal string, value json.RawMessage, deliveryID string) error {
 	r, err := ref(id)
 	if err != nil {

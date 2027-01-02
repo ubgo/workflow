@@ -174,6 +174,43 @@ func ExampleEngine_Deliver() {
 	// trip to Lisbon, approved by alice <nil>
 }
 
+// An operator types the answer as JSON. Without the amount it is refused, and the run
+// goes on waiting.
+func ExampleEngine_Deliver_typedByHand() {
+	type Payment struct {
+		Cents int64  `json:"cents" workflow:"required"`
+		By    string `json:"by"`
+	}
+	paid := workflow.NewSignal[Payment]("paid")
+	bill := workflow.Define("bill", func(ctx workflow.Ctx, number string) (string, error) {
+		p, err := workflow.Wait(ctx, "payment", paid)
+		return fmt.Sprintf("%s: %d cents by %s", number, p.Cents, p.By), err
+	}, workflow.Accepts(paid))
+
+	eng := engine.New(memory.New())
+	worker := eng.Worker()
+	if err := worker.Register(bill); err != nil {
+		log.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = worker.Start(ctx) }()
+
+	run, err := bill.Start(ctx, eng, "bill-7")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, typed := range []string{`{"by": "alice"}`, `{ "by": "alice", "cents": 1200 }`} {
+		err := eng.Deliver(ctx, run.Ref(), workflow.Delivery{Signal: "paid", Payload: []byte(typed)})
+		fmt.Println("refused:", errors.Is(err, workflow.ErrDecode))
+	}
+	fmt.Println(run.Result(ctx))
+	// Output:
+	// refused: true
+	// refused: false
+	// bill-7: 1200 cents by alice <nil>
+}
+
 // The invoice is paid, so the reminder that would go out in a week is not needed
 // any more. A run that waits ends at once.
 func ExampleEngine_Cancel() {

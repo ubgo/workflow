@@ -43,7 +43,7 @@ type Host interface {
 // Delivery is one signal on its way to a run, in bytes.
 type Delivery struct {
 	Signal  string // the signal's name
-	Payload []byte // the canonical JSON of the value
+	Payload []byte // the JSON of the value, in any layout
 	Writer  string // the Go type that built Payload
 	ID      string // the delivery id; "": never dropped as a repeat
 }

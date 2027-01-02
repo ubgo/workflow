@@ -263,7 +263,9 @@ func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.k
 //
 // There is no time for one flow alone. What you need of some runs for longer, keep in a table
 // of your own or with package recorder, or give those flows a store of their own
-// (sqlstore.WithTablePrefix).
+// (sqlstore.WithTablePrefix). Each store counts its limits and keeps its keys apart, and a flow
+// cannot Call a run of the other: it starts one there, and gets its answer, by Start and Send
+// in a Do.
 //
 // Worker.Start returns ErrUnsupported when the backend cannot prune (backend.CapPrune).
 func Retention(d time.Duration) Option { return optionFunc(func(o *options) { o.retention = d }) }

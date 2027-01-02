@@ -67,6 +67,10 @@ func (detachOption) spawnOpt(s *childSettings) { s.detach = true }
 // in an action ([Flow.Start] in a [Do]): that run has no parent. Nothing cancels it with
 // this one, and no Done tells how it ended. Take that also for work that lives long after this
 // run: package undo gives back nothing of a run while a child of it works, detached or not.
+//
+// Package undo does not look into a run that an action started. It sees the Do alone, and wants
+// the Undo of that action. So when such a run pays money back, cancel it before undo.Run, or
+// wait for its end: it could still pay beside what undo gives back.
 func Detach() DetachOption { return detachOption{} }
 
 // identity is what a Call or Spawn of a flow is saved as: the flow's name and

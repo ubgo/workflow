@@ -49,6 +49,8 @@
 //   - Call another service: [Do] with an [Action]. A small step of your own: [Run].
 //   - Try again, or never again: [Retry], [Permanent]. Never by a loop around a [Do].
 //   - Wait for a person or a webhook: [Wait]; for the first of several: [Select].
+//   - Send the answer that a person typed as JSON, when the program does not know its type:
+//     Engine.Deliver of package engine, which says what it refuses.
 //   - Ask a running flow and get its reply: package update. While slow work goes on:
 //     [Spawn] the work, and [Select] over the requests and [Group.Done].
 //   - Side by side in one run: [Go]. As runs of their own: [Call], [Spawn]. When one of

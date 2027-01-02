@@ -25,6 +25,14 @@ import (
 // when the body registered here for the run does not accept the signal, journal.ErrNotWaiting for
 // an answer to one wait (journal.AnswerID) at which the run does not wait any more, and ErrMisuse
 // for a name of the library's own or a ref by a key that is not kept.
+//
+// The payload may be JSON that a person typed: the order of the fields and spaces do not
+// matter. One that the type of the signal cannot read is refused with ErrDecode, and nothing is
+// kept: text where a number belongs, or no value for a field that is `workflow:"required"`. A
+// field that the type does not have is dropped without a word, so a name with a typing error
+// leaves a zero in its place: mark what may not be zero, such as an amount. Without the body
+// (one not registered here) nobody checks: the payload is kept, and the run stops as
+// changed when its wait reads it. workflow.Definition has CheckSignal to ask without sending.
 func (e *Engine) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
 	if err := hostkit.HostCall(ctx, "Deliver"); err != nil {
 		return err
