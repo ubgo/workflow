@@ -19,7 +19,7 @@ import (
 )
 
 // The calls of an order of these lives, in the order its body makes them.
-var repairCalls = []string{"charge#0", "ship#0", "ok#0", "job#0", "mail#0"}
+var repairCalls = []string{"charge#0", "ship#0", "ok#0", "job#0", "quote#0", "mail#0"}
 
 const (
 	repairReset  = "an operator resets the order"
@@ -121,6 +121,8 @@ type repairLife struct {
 	effects map[string]*repairEffect // by key
 	allowed map[string]int           // by call: how many new keys operators gave it
 	sent    int                      // so many times a parcel was asked for at the provider
+	quotes  int                      // so many prices were asked for
+	isCut   bool                     // a worker died or its calls hung, so nobody may know whether its run did anything
 	early   bool                     // an operator gave the parcel a new key while a child could still act
 	working int
 	answers int                          // the yeses said so far
@@ -136,7 +138,7 @@ type repairLife struct {
 var repairYes = workflow.NewSignal[int]("yes")
 
 // Repairs is the life that seed names of an order that charges, lets a child ship, waits for a yes, starts a job from
-// an action and sends a mail. Each of them may be refused first, and the start of the job may fail or lose its answer,
+// an action and sends a mail with a price that is another one each time. Each of them may be refused first, and the start of the job may fail or lose its answer,
 // so that the action asks again in the same try or in the next. Operators reset the order from any call, whether it
 // failed, waits or is done, with new keys or dropped signals or neither. The providers know keys, and the life counts
 // for itself: no call works under more keys than operators gave it, one key starts one job, a yes that was dropped
@@ -223,7 +225,16 @@ func (m *repairLife) flow() workflow.Flow[int, RepairEnd] {
 		if end.Job, err = workflow.Do(ctx, "job", repairStart{m}, 0, workflow.Retry(workflow.RetryPolicy{Attempts: 20, Initial: m.unit})); err != nil {
 			return end, err
 		}
-		end.Mail, err = workflow.Do(ctx, "mail", repairAct{m, "mail"}, 0, once)
+		// Each look at the price has another answer. So when a worker whose lease is over could save its own, and go on
+		// with that, a second mail would leave.
+		price, err := workflow.Run(ctx, "quote", func(context.Context) (n int, err error) {
+			m.locked(func() { m.quotes++; n = m.quotes })
+			return n, nil
+		})
+		if err != nil {
+			return end, err
+		}
+		end.Mail, err = workflow.Do(ctx, "mail", repairAct{m, "mail"}, price, once)
 		return end, err
 	}, workflow.Accepts(repairYes))
 }
@@ -407,8 +418,10 @@ func (m *repairLife) at(p InsidePoint) {
 		did := true
 		switch a.what {
 		case insideDeath:
+			m.locked(func() { m.isCut = true })
 			m.host.Die()
 		case lifeHang:
+			m.locked(func() { m.isCut = true })
 			long := m.host.Hang()
 			m.locked(func() { m.hangs = time.Now().Add(long) })
 		case repairReset:
@@ -463,7 +476,7 @@ func (m *repairLife) reset() bool {
 	from := r.Intn(len(there))
 	req := journal.ResetRequest{From: there[from], DropSignals: r.Intn(3) == 0, KeepDone: r.Intn(3) == 0}
 	for _, c := range there[from:] {
-		if c != "ok#0" && r.Intn(3) == 0 {
+		if c != "ok#0" && c != "quote#0" && r.Intn(3) == 0 {
 			req.NextKey = append(req.NextKey, c)
 		}
 	}
@@ -522,6 +535,9 @@ func (m *repairLife) willReset(req journal.ResetRequest) (back func()) {
 	allowed := maps.Clone(m.allowed)
 	for _, c := range req.NextKey {
 		m.allowed[strings.TrimSuffix(c, "#0")]++
+	}
+	if at := slices.Index(repairCalls, req.From); at <= slices.Index(repairCalls, "quote#0") && !slices.Contains(req.NextKey, "mail#0") {
+		m.allowed["mail"]++ // it asks for the price again, and another price is another mail
 	}
 	return func() { m.allowed = allowed }
 }
@@ -631,8 +647,8 @@ func (m *repairLife) refused(was journal.View, req journal.ResetRequest, err err
 }
 
 // mayAsk reports whether the order may ask about a parcel: an operator gave the call a new key while its child could
-// still act, and it did. That yes was to what stood then, so a person is asked again. m.mu is held.
-func (m *repairLife) mayAsk() bool { return m.early && m.sent > 0 }
+// still act, and it did, or its worker was lost and nobody knows. That yes was to what stood then, so a person is asked again. m.mu is held.
+func (m *repairLife) mayAsk() bool { return m.early && (m.sent > 0 || m.isCut) }
 
 // play plays the order until it is done and nobody resets it any more.
 func (m *repairLife) play() {
@@ -713,7 +729,10 @@ func (m *repairLife) repair(v journal.View) {
 	req := journal.ResetRequest{From: now.Anchor}
 	err = errors.New("it asks about a parcel")
 	if now.Status == journal.RunFailed {
-		err = m.resetNow(now, req)
+		back := m.willReset(req)
+		if err = m.resetNow(now, req); err != nil {
+			m.locked(back)
+		}
 	}
 	if asks := false; err != nil {
 		if m.locked(func() { asks = m.mayAsk() }); asks { // a person looked at the provider, and says yes to one more parcel
