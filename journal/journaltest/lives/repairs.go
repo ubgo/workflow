@@ -34,6 +34,7 @@ const (
 	repairOfWaiting = "an order that waits was reset"
 	repairOfDone    = "an order that was done was reset"
 	repairNewKey    = "a call got a new key, and worked once more"
+	repairOtherKey  = "a call with a new key was held to it"
 	repairSameKey   = "a call that had worked was made again under its key"
 	repairDropped   = "a yes was dropped, and a later one counted"
 	repairHeardYes  = "a yes counted again after a reset"
@@ -49,7 +50,7 @@ const (
 // RepairStories are what some life of a few thousand must have come to.
 func RepairStories() []string {
 	return append([]string{
-		repairOfFailed, repairOfWaiting, repairOfDone, repairNewKey, repairSameKey, repairDropped, repairHeardYes, repairSeen,
+		repairOfFailed, repairOfWaiting, repairOfDone, repairNewKey, repairOtherKey, repairSameKey, repairDropped, repairHeardYes, repairSeen,
 		repairLost, repairNoStart, repairTwice, repairUndone,
 	}, repairActs...)
 }
@@ -541,6 +542,45 @@ func (m *repairLife) holdYes(v journal.View, last int) {
 	holds(v.Attempt, last)
 }
 
+// holdKeys holds each call to the keys that operators gave it: after a reset that names it in NextKey it never
+// works under a key that it had before. m.mu is held.
+func (m *repairLife) holdKeys(v journal.View) {
+	type sent struct {
+		attempt int
+		key     string
+	}
+	keys := map[string][]sent{}
+	note := func(attempt int, r journal.Record) { // each call returns what its provider knows it by
+		if r.Kind != journal.KindSignal && r.Status == journal.StatusDone {
+			keys[r.Key] = append(keys[r.Key], sent{attempt, string(r.Output)})
+		}
+	}
+	for _, p := range v.Past {
+		for _, r := range p.Records {
+			note(p.Attempt, r)
+		}
+	}
+	for _, r := range v.Records {
+		note(v.Attempt, r)
+	}
+	for attempt, req := range m.done {
+		for _, call := range req.NextKey {
+			for _, old := range keys[call] {
+				for _, later := range keys[call] {
+					switch {
+					case old.attempt >= attempt || later.attempt < attempt:
+					case old.key == later.key:
+						m.lie("a call that got a new key works under its old one", "%s in attempts %d and %d, and the reset to attempt %d gave it another: %s",
+							call, old.attempt, later.attempt, attempt, old.key)
+					default:
+						m.count[repairOtherKey]++
+					}
+				}
+			}
+		}
+	}
+}
+
 // refused holds a reset that was refused to the reasons there are: somebody has the order, or it changed meanwhile.
 func (m *repairLife) refused(was journal.View, req journal.ResetRequest, err error) bool {
 	m.mu.Lock()
@@ -672,6 +712,7 @@ func (m *repairLife) hold() {
 			m.lie("an order has another number of attempts than resets", "attempt %d, %d resets", v.Attempt, len(m.done))
 		}
 		m.holdYes(v, end.Yes)
+		m.holdKeys(v)
 	})
 	var acts []undo.Action
 	for _, call := range []string{"charge", "ship", "mail"} {
