@@ -153,14 +153,13 @@ jobs:
     name: store ${{ matrix.run }}
     strategy:
       fail-fast: false
-      matrix:
-        run: ['test:store PART=1/5', 'test:store PART=2/5', 'test:store PART=3/5', 'test:store PART=4/5', 'test:store PART=5/5', 'test:lives',
-              'test:onsql PART=1/3', 'test:onsql PART=2/3', 'test:onsql PART=3/3',
+      matrix: # the jobs about money first: GitHub plays twenty at a time
+        run: ['test:words PART=1/3', 'test:words PART=2/3', 'test:words PART=3/3', 'test:lives', 'test:onsql PART=1/3', 'test:onsql PART=2/3', 'test:onsql PART=3/3',
               'test:money PART=1/15', 'test:money PART=2/15', 'test:money PART=3/15', 'test:money PART=4/15', 'test:money PART=5/15',
               'test:money PART=6/15', 'test:money PART=7/15', 'test:money PART=8/15', 'test:money PART=9/15', 'test:money PART=10/15',
               'test:money PART=11/15', 'test:money PART=12/15', 'test:money PART=13/15', 'test:money PART=14/15', 'test:money PART=15/15',
-              'test:words PART=1/3', 'test:words PART=2/3', 'test:words PART=3/3',
-              'test:plans PART=1/6', 'test:plans PART=2/6', 'test:plans PART=3/6', 'test:plans PART=4/6', 'test:plans PART=5/6', 'test:plans PART=6/6']
+              'test:plans PART=1/6', 'test:plans PART=2/6', 'test:plans PART=3/6', 'test:plans PART=4/6', 'test:plans PART=5/6', 'test:plans PART=6/6',
+              'test:store PART=1/5', 'test:store PART=2/5', 'test:store PART=3/5', 'test:store PART=4/5', 'test:store PART=5/5']
     timeout-minutes: 60
     runs-on: ubuntu-latest
     services:
