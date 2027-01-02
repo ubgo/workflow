@@ -202,7 +202,8 @@ type Begun struct {
 	// Stood are the Do, Run and Call calls that an earlier attempt of the generation made
 	// and that stand, or may, the newest first. One that is Keyed is here only while it has
 	// the key it was sent under, and a Call not when its child told that nothing of it is
-	// left. A no that this attempt gets is no news of what was done.
+	// left. A no that this attempt gets is no news of what was done. A generation with the same
+	// number that began with another input (ContinueAsNew) is another one, and is not here.
 	Stood []StoodCall
 	// StoodPruned: an earlier attempt of the generation did something that stands, or may,
 	// and was pruned, so nobody can say which calls that were. It may be any that this

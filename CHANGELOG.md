@@ -566,6 +566,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine`: the workers of an engine share one listener. With `WithListener` each worker kept a connection of the Postgres pool, so a program with as many workers as connections had none left for work, and the log did not say why. `sqlstore` refuses a listener that would take the last connection of its pool, and the log names the numbers; workers then look once a poll.
 - `sqlstore/outbox`: the log of a relay says where a panic in code of the app came from, as `stack`.
 - `undo`: a refund that worked without its link, while another try of the same request had the link and was refused, was asked about alone: who named it in `Skip` had the payment given back a second time. The refusal names the payment too, and says that both belong in `Skip`.
+- `journal`: the plan of a reset did not name a charge of an older attempt in a generation of the same number that had begun with another input (`ContinueAsNew`). It names it now, and the docs of `IsPermanent` say that a no in such a generation says nothing of that charge.
 
 ## [0.3.0, every module] - not released yet
 

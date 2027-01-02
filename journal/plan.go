@@ -314,7 +314,9 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 		// a run whose parent started it again from its first generation comes to the later ones
 		// anew
 		p.view.notesOnOlder(map[string]bool{}, func(s Stand) bool {
-			return s.Generation <= p.view.Generation && !s.in.mayStandPruned(p.view.stretches()[0]) // nothing else tells of such a line
+			// Nothing else tells of a pruned line, or of a generation with this one's number that
+			// began with another input (ContinueAsNew)
+			return s.Generation < p.view.Generation || s.isOf(p.view.Instance)
 		}))
 	out.Again, out.Unknown = p.plannedCalls(), p.unknownBefore()
 	return steps, nil
