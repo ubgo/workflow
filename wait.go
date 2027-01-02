@@ -489,8 +489,10 @@ func Send[T any](ctx context.Context, h Host, to RunRef, s Signal[T], v T, opts 
 		return err
 	}
 	d.ID = id
+	kept := false
+	defer func() { answered(kept) }() // also when a host panics and the action goes on
 	err = h.Deliver(ctx, to, d)
-	answered(err)
+	kept = err == nil
 	return err
 }
 

@@ -281,11 +281,11 @@ func (c *callState) startSignalID(ctx context.Context, flow, key string, d Deliv
 	return derivedKey(c.key, "signal", d.Signal, h, 0), nil
 }
 
-// sendID is the delivery id of a send of d to the run that to names, and the function to call
-// with what the host answered. Two equal sends that the host took are two signals. One that
+// sendID is the delivery id of a send of d to the run that to names, and the function that
+// hears whether the host took it. Two equal sends that the host took are two signals. One that
 // came back with an error gives its number back, so that the send made again is the same
 // signal. Sends may run side by side, so the smallest free number is next.
-func (c *callState) sendID(ctx context.Context, to RunRef, d Delivery) (id string, answered func(error), err error) {
+func (c *callState) sendID(ctx context.Context, to RunRef, d Delivery) (id string, answered func(kept bool), err error) {
 	h, err := c.deliveryHash(ctx, to, d)
 	if err != nil {
 		return "", nil, err
@@ -304,8 +304,8 @@ func (c *callState) sendID(ctx context.Context, to RunRef, d Delivery) (id strin
 		n++
 	}
 	c.sent[slot][n] = true
-	return derivedKey(c.key, "send", d.Signal, h, n), func(err error) {
-		if err == nil {
+	return derivedKey(c.key, "send", d.Signal, h, n), func(kept bool) {
+		if kept {
 			return
 		}
 		c.mu.Lock()

@@ -236,6 +236,30 @@ func (s *sendInside) Deliver(ctx context.Context, to workflow.RunRef, d workflow
 	return errors.Join(s.store.Deliver(ctx, to, d), s.inside(), errLostReply)
 }
 
+// panicking keeps a signal and panics before it answers.
+type panicking struct{ *store }
+
+func (p panicking) Deliver(ctx context.Context, to workflow.RunRef, d workflow.Delivery) error {
+	_ = p.store.Deliver(ctx, to, d)
+	panic("the driver has a bug")
+}
+
+// TestASendWhoseHostPanickedIsMadeAgainUnderItsID: the action recovers and sends again.
+func TestASendWhoseHostPanickedIsMadeAgainUnderItsID(t *testing.T) {
+	add := workflow.NewSignal[string]("add")
+	cart, s := workflow.RunRef{ID: "cart"}, newStore(nil, false)
+	inTwoTries(t, func(ctx context.Context) error {
+		func() {
+			defer func() { _ = recover() }()
+			_ = workflow.Send(ctx, panicking{s}, cart, add, "lamp")
+		}()
+		return workflow.Send(ctx, s, cart, add, "lamp")
+	})
+	if s.calls != 4 || len(s.signals) != 1 {
+		t.Errorf("%d sends are the signals %v, want 4 and one of them", s.calls, s.signals)
+	}
+}
+
 // TestTheSignalOfAStartIsNoSend: a start gives its run a signal, and the same call sends that
 // run an equal one by its key. Those are two signals.
 func TestTheSignalOfAStartIsNoSend(t *testing.T) {
