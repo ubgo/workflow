@@ -217,7 +217,7 @@ func (m *momentLife) play() {
 		}()
 	}
 	for tick, quiet := 0, 0; quiet < 3; tick++ {
-		<-time.After(insideTick)
+		<-time.After(5 * m.unit)
 		isQuiet := true
 		for _, o := range m.orders() {
 			isQuiet = m.look(o) && isQuiet
@@ -416,13 +416,13 @@ func (m *momentLife) holdTimes(v journal.View) {
 		p := m.parcels[key]
 		switch {
 		case p == nil:
-		case isLate && p.at.Before(r.WakeAt) && !m.moved:
+		case isLate && p.at.Before(r.WakeAt) && !m.moved && m.unit >= time.Second: // on a real clock its end takes time
 			m.lie("a child that was done in time is not heard", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 		case isLate:
 			m.count[momentMissed]++
 		case !p.at.Before(r.WakeAt):
 			m.lie("a child that was done too late is heard", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
-		case r.WakeAt.Sub(p.at) <= time.Second:
+		case r.WakeAt.Sub(p.at) <= m.unit:
 			m.count[momentHeard]++
 		}
 	}

@@ -9,7 +9,7 @@
 // in the line of what it would find broken.
 //
 //	The shared suites, on SQL             backendtest engine features journal random_orders random_words
-//	                                      workerflows example
+//	                                      workerflows example workerlives
 //	Memory and SQL answer alike           diff forwarddiff limitdiff selects farstart
 //	Crashes, and machines that stop       kill groupkill lostlink stopped takeover leftdeadline
 //	                                      clockback skew hostclock

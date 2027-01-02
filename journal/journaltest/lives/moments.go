@@ -55,8 +55,13 @@ func MomentStories() []string {
 	return out
 }
 
-// momentTime is the time that a round gives its child, and its wait.
-const momentTime = 10 * time.Second
+// MomentSQLStories are what some life of a few must have come to.
+func MomentSQLStories() []string {
+	return []string{momentMissed, momentAgain, momentGone, momentRepaired, momentDone, momentUndone, momentRelease, momentPrune, insideDeath}
+}
+
+// momentTime is the time that a round gives its child, in units of the life.
+const momentTime = 10
 
 // MomentHost plays the orders by workers, as an engine does, which call at around each call of their backend.
 type MomentHost struct {
@@ -117,6 +122,7 @@ type momentEffect struct {
 type momentLife struct {
 	testing.TB
 	st       WordStore
+	unit     time.Duration // of all times; where it is a second, no moment passes by itself
 	host     MomentHost
 	plan     []momentPlan
 	keep     bool // the key stays taken
@@ -156,15 +162,15 @@ var momentLetters = workflow.NewSignal[int]("letter")
 // change, runs are pruned, the customer orders again, and workers die. The bank and the depot know keys, and they
 // alone say what is right: an order that is done heard of each child what it came to, paid once for each parcel it
 // heard of and nothing for the others, and read each letter once; one key has one order at a time; and what undo
-// gives back whole leaves nothing.
-func Moments(t testing.TB, st WordStore, seed int64, host func(at func(InsidePoint)) MomentHost) Life {
+// gives back whole leaves nothing. All times are in the given unit: a second in a bubble, and less on a real clock.
+func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host func(at func(InsidePoint)) MomentHost) Life {
 	r := rand.New(rand.NewSource(seed))
 	m := &momentLife{
-		TB: t, st: st, keep: r.Intn(3) == 0, carries: r.Intn(3) > 0, tail: r.Intn(4), byRef: r.Intn(2) == 0, over: make(chan struct{}),
+		TB: t, st: st, unit: unit, keep: r.Intn(3) == 0, carries: r.Intn(3) > 0, tail: r.Intn(4), byRef: r.Intn(2) == 0, over: make(chan struct{}),
 		times: map[InsidePoint]int{}, charges: map[string]*momentEffect{}, parcels: map[string]*momentEffect{},
 		closed: map[momentItem]bool{}, shipping: map[momentItem]int{}, count: map[string]int{},
 	}
-	second := func(of ...int) time.Duration { return time.Duration(pick(r, of...)) * time.Second }
+	second := func(of ...int) time.Duration { return time.Duration(pick(r, of...)) * unit }
 	for range 1 + r.Intn(3) {
 		m.plan = append(m.plan, momentPlan{
 			charge: second(0, 0, 1, 14), ship: second(0, 9, 10, 10, 10, 11, 25), wait: second(0, 1, 10),
@@ -172,7 +178,7 @@ func Moments(t testing.TB, st WordStore, seed int64, host func(at func(InsidePoi
 		})
 	}
 	for range r.Intn(4) {
-		m.letters = append(m.letters, time.Duration(r.Intn(45))*time.Second)
+		m.letters = append(m.letters, time.Duration(r.Intn(45))*unit)
 	}
 	for range 1 + r.Intn(4) {
 		m.acts = append(m.acts, insideAct{point: pick(r, WorkerPoints()...), nth: 1 + r.Intn(12), what: pick(r, momentActs...)})
@@ -245,7 +251,7 @@ func (m *momentLife) order(version int, opts ...workflow.DefineOption) workflow.
 		}
 		charge, _ := workflow.LastCall(ctx)
 		round := momentRound{Receipt: receipt}
-		limits := []workflow.ChildOption{workflow.Timeout(momentTime)}
+		limits := []workflow.ChildOption{workflow.Timeout(momentTime * m.unit)}
 		if plan.detached {
 			limits = append(limits, workflow.Detach())
 		}

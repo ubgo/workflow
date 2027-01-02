@@ -38,6 +38,7 @@ var layers = map[string]layer{
 	"internal/contracttest":                repository,
 	"internal/gates":                       repository,
 	"internal/workertest":                  engines,
+	"internal/crew":                        repository,
 	"journal":                              contract,
 	"codec":                                contract,
 	"filestore":                            contract,

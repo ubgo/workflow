@@ -72,6 +72,11 @@ func InsideWorkerStories() []string {
 	return out
 }
 
+// InsideSQLStories are what some life of a few must have come to.
+func InsideSQLStories() []string {
+	return []string{insideBesideCharge, insideDone, insideReset, insideDeath}
+}
+
 // InsideStories are what some life of a thousand must have come to.
 func InsideStories() []string {
 	out := append([]string{insideBesideCharge, insideWithdrawn, insideDone}, insideActs...)
