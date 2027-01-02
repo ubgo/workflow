@@ -18,10 +18,9 @@ import (
 // allowed below says why it stores no time.
 func TestStoredTimesComeFromTheTransaction(t *testing.T) {
 	allowed := map[string]string{
-		"Open":         "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's",
+		"Open":         "the journal's own clock, read only by journal Deliver and Reset when given no time; Store.Deliver and Backend.Reset always give the transaction's. And when a gate on SQLite rests, never stored",
 		"writeRow":     "clock.dueBy: whether to notify at commit, never stored",
 		"lockWriteBy":  "a wait deadline for SQLite's write lock, a duration",
-		"endsSoon":     "how much of its ctx's time a write has left, a duration",
 		"endDead":      "how long this claim has worked on dead runs, a duration",
 		"again":        "how long a write has worked, a duration",
 		"allow":        "how much of its ctx's time a write has left, a duration",

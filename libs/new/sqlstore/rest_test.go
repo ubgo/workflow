@@ -24,6 +24,19 @@ func newRestRig() *restRig {
 	return r
 }
 
+// endCtx is a ctx that says it ends at end, by the clock of the rig, and does not.
+type endCtx struct {
+	context.Context
+	end time.Time
+}
+
+func (c endCtx) Deadline() (time.Time, bool) { return c.end, true }
+
+// with is a ctx that has d left.
+func (r *restRig) with(ctx context.Context, d time.Duration) context.Context {
+	return endCtx{ctx, r.rest.now().Add(d)}
+}
+
 func (r *restRig) move(d time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -65,9 +78,7 @@ func TestRestHoldsBackWritesAlone(t *testing.T) {
 		r.waiting(i + 1)
 	}
 	r.write(t, ctx, laneRenew, 0) // would hang if it waited
-	soon, stop := context.WithTimeout(ctx, urgentWithin-time.Millisecond)
-	defer stop()
-	r.write(t, soon, laneWork, 0)
+	r.write(t, r.with(ctx, urgentWithin-1), laneWork, 0)
 	r.waiting(2)
 	if len(in) != 0 {
 		t.Fatal("a write went in while the store rests")
@@ -83,8 +94,45 @@ func TestRestHoldsBackWritesAlone(t *testing.T) {
 	}
 }
 
+// TestRestLetsInAWriteThatWaitedLong: a write with time enough when it came waits in the
+// line, and has little left when the rest begins: it goes in, before older ones with time.
+func TestRestLetsInAWriteThatWaitedLong(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	r := newRestRig()
+	if err := r.enter(ctx, laneWork); err != nil { // busy until the next moment
+		t.Fatal(err)
+	}
+	in := make(chan string, 2)
+	for i, w := range []struct {
+		name string
+		ctx  context.Context
+	}{{"with time", r.with(ctx, time.Hour)}, {"nearly over", r.with(ctx, restEvery+urgentWithin-1)}} {
+		go func() {
+			if r.enter(w.ctx, laneWork) == nil {
+				in <- w.name
+			}
+		}()
+		r.waiting(i + 1)
+	}
+	r.move(restEvery)
+	r.leave() // the rest begins
+	for _, want := range []string{"nearly over", "with time"} {
+		select {
+		case got := <-in:
+			if got != want {
+				t.Fatalf("the write %s went in, want the one %s", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("the write %s still waits", want)
+		}
+		r.move(restFor)
+		r.leave()
+	}
+}
+
 // TestRestOnceAMoment: a store rests once at each moment, for restFor, when its writes took
-// a quarter of the time before or more.
+// one part in restShare of the time before, or more.
 func TestRestOnceAMoment(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {
@@ -135,6 +183,41 @@ func TestRestBeginsBeforeAWriteThatLastsTooLong(t *testing.T) {
 	r.move(30*time.Millisecond + restFor)
 	if got := r.left(); got != 0 {
 		t.Fatalf("rests %v more, twice for one moment", got)
+	}
+}
+
+// TestRestOfAStoreWithLongWrites: however long its writes take, a store rests for 210 ms at
+// most and once a moment, and gets every write through. In such a rest too, a renewal and
+// a write whose ctx is nearly over go on.
+func TestRestOfAStoreWithLongWrites(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, long := range []time.Duration{300 * time.Millisecond, 1400 * time.Millisecond, 1600 * time.Millisecond, 20 * time.Second} {
+		r := newRestRig()
+		begun := r.at
+		var rested time.Duration
+		for i := range 30 {
+			length := r.left()
+			if length > 2*restFor {
+				t.Fatalf("writes of %v: a rest of %v before write %d", long, length, i)
+			}
+			if length > 0 && rested == 0 {
+				r.write(t, ctx, laneRenew, 0) // would hang if it waited
+				r.write(t, r.with(ctx, urgentWithin-1), laneWork, 0)
+			}
+			r.move(length)
+			rested += length
+			if more := r.left(); more != 0 {
+				t.Fatalf("writes of %v: rests %v more after its rest", long, more)
+			}
+			r.write(t, ctx, laneWork, long)
+		}
+		if rested == 0 {
+			t.Errorf("writes of %v: it never rested", long)
+		}
+		if moments := r.at.Sub(begun)/restEvery + 1; rested > moments*2*restFor {
+			t.Errorf("writes of %v: rested %v in %d moments", long, rested, moments)
+		}
 	}
 }
 

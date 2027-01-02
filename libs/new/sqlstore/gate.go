@@ -62,11 +62,11 @@ type gate struct {
 }
 
 // ticket is one waiting transaction: its turn closes when it is let in, and
-// n is its place among all that came. An urgent one does not wait for the end of a rest.
+// n is its place among all that came.
 type ticket struct {
-	turn   chan struct{}
-	n      int64
-	urgent bool
+	turn chan struct{}
+	n    int64
+	end  time.Time // when its ctx ends; zero: never
 }
 
 // oneWrite is the bounds of SQLite's one write lock.
@@ -90,7 +90,8 @@ func (g *gate) enter(ctx context.Context, l lane) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	t := &ticket{turn: make(chan struct{}), urgent: l == laneRenew || endsSoon(ctx)}
+	end, _ := ctx.Deadline()
+	t := &ticket{turn: make(chan struct{}), end: end}
 	g.mu.Lock()
 	g.seq++
 	t.n = g.seq
@@ -122,12 +123,6 @@ func (g *gate) leave() {
 		g.rest.wrote(g.rest.now().Sub(g.began))
 	}
 	g.admit()
-}
-
-// endsSoon reports whether ctx has too little time left to wait for the end of a rest.
-func endsSoon(ctx context.Context) bool {
-	end, ok := ctx.Deadline()
-	return ok && time.Until(end) < urgentWithin
 }
 
 // admit lets in every waiting transaction there is room for; mu is held.
@@ -163,15 +158,16 @@ func (g *gate) letIn(t *ticket) {
 	close(t.turn)
 }
 
-// isResting reports whether the gate rests now. It lets in the oldest urgent transaction
-// then, and has admit called at the end of the rest; mu is held, and no transaction is in.
+// isResting reports whether the gate rests now. It lets in a renewal then, or the oldest
+// transaction whose ctx is nearly over by now, and has admit called at the end of the rest;
+// mu is held, and no transaction is in.
 func (g *gate) isResting() bool {
 	left := g.rest.left()
 	if left == 0 {
 		return false
 	}
 	for l := laneRenew; l >= laneWork; l-- {
-		if i := slices.IndexFunc(g.lines[l], func(t *ticket) bool { return t.urgent }); i >= 0 {
+		if i := slices.IndexFunc(g.lines[l], func(t *ticket) bool { return l == laneRenew || g.rest.endsSoon(t.end) }); i >= 0 {
 			t := g.lines[l][i]
 			g.lines[l] = slices.Delete(g.lines[l], i, i+1)
 			g.letIn(t)
