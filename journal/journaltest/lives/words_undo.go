@@ -175,7 +175,8 @@ func (m *wordLife) holdWithoutActions() {
 	knows, _ := undo.Plan(bg, st, m.id, m.actions())
 	lacks, err := undo.Plan(bg, st, m.id, nil)
 	for _, e := range knows.Effects {
-		if !slices.ContainsFunc(m.charges, func(c *charge) bool { return c.byUndo && m.isNamed(c, []string{e.Key}) }) {
+		began, missing := m.st.View(bg, e.Undo.ID)
+		if missing != nil || !m.hasGivenBackTo(began.Instance) {
 			continue
 		}
 		i := slices.IndexFunc(lacks.NotCovered, func(n undo.NotCovered) bool { return n.Key == e.Key })
@@ -190,4 +191,14 @@ func (m *wordLife) holdWithoutActions() {
 			m.lie("undo asks for a charge to be given back by hand, and does not say that an undo of it began", "%s: %s", e.Key, why)
 		}
 	}
+}
+
+// hasGivenBackTo reports whether the bank gave something back to the run of this instance.
+func (b *wordBank) hasGivenBackTo(instance string) bool {
+	for key, isBack := range b.refunds {
+		if isBack && strings.HasPrefix(key, instance+"/") {
+			return true
+		}
+	}
+	return false
 }

@@ -160,7 +160,7 @@ const allClear = "all is clear and nothing stands"
 func (g WordGroup) Needs(deaths bool) []string {
 	all := slices.Concat(WordStories, g.Stories)
 	if deaths && g.undos {
-		all = append(all, undoCancelled, againBeside)
+		all = append(all, undoCancelled, againBeside, askedWithoutAction)
 	}
 	if deaths && g.flies || g.links || g.above || g.undone {
 		all = slices.DeleteFunc(all, func(story string) bool { return story == allClear })
