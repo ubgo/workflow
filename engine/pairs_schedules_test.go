@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -136,4 +137,36 @@ func TestTheShorterKeptKeysCounts(t *testing.T) {
 	if names(other) {
 		t.Error("a prune with a KeptKeys of an hour kept the key")
 	}
+}
+
+// A trigger of a schedule with SkipIfRunning starts nothing while the run of a tick goes on,
+// and its own run counts for the ticks. A pause of the schedule stops neither it nor that.
+func TestATriggerObeysSkipIfRunning(t *testing.T) {
+	r := newFakeRig(t)
+	const flow = "pair-trigger"
+	fl := workflow.Define(flow, func(ctx workflow.Ctx, _ in) (out, error) {
+		_, err := workflow.Wait(ctx, "ok", opsOK)
+		return out{}, err
+	}, workflow.Accepts(opsOK))
+	r.deployScheduled(fl, workflow.Schedule(fl, "hourly", hourly, in{ID: "a"}, workflow.SkipIfRunning()))
+	r.idle(r.eng)
+	r.advance(time.Hour)
+	tick := r.only(flow)
+	r.advance(time.Minute) // a trigger in the second of the tick finds its run
+	if _, err := r.eng.TriggerSchedule(r.ctx, flow, "hourly"); !errors.Is(err, workflow.ErrSkipped) {
+		t.Errorf("a trigger beside the run of a tick: %v, want ErrSkipped", err)
+	}
+	r.ok(tick)
+	r.idle(r.eng)
+	if err := r.eng.PauseSchedule(r.ctx, flow, "hourly"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.eng.TriggerSchedule(r.ctx, flow, "hourly"); err != nil {
+		t.Fatalf("a trigger of a paused schedule with no run: %v", err)
+	}
+	if err := r.eng.ResumeSchedule(r.ctx, flow, "hourly"); err != nil {
+		t.Fatal(err)
+	}
+	r.advance(time.Hour)
+	r.runs("the next tick, beside the run of the trigger", flow, 2)
 }
