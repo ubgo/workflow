@@ -27,12 +27,13 @@ const (
 	pruneBankDown = "the bank was down for a refund"
 	pruneNoReply  = "a refund was made, and its reply was lost"
 	pruneLeft     = "an undo was left open for longer than runs are kept, and the order was deleted"
+	pruneOwed     = "a failed undo stays when its order was deleted"
 	pruneCancel   = "a failed order was cancelled while its undo was open"
 )
 
 // PrunedUndoStories are what some life of a thousand must have come to.
 func PrunedUndoStories() []string {
-	return []string{pruneInside, pruneOldOpen, pruneDeleted, pruneFresh, pruneFinished, pruneBankDown, pruneNoReply, pruneLeft, pruneCancel}
+	return []string{pruneInside, pruneOldOpen, pruneDeleted, pruneFresh, pruneFinished, pruneBankDown, pruneNoReply, pruneLeft, pruneOwed, pruneCancel}
 }
 
 // prunedPart is one thing that the order pays for.
@@ -316,8 +317,14 @@ func (m *prunedUndoLife) finish() {
 		m.lie("an order is never deleted", "it ended at %v, and its undo began: %v", m.ended, m.began)
 	}
 	for id := range m.begun.all {
-		if _, err := m.st.View(bg, id); !errors.Is(err, journal.ErrNotFound) {
-			m.lie("an order is deleted, and a child or an undo of it is left", "%s: %v", id, err)
+		switch v, err := m.st.View(bg, id); {
+		case errors.Is(err, journal.ErrNotFound):
+		case err != nil:
+			m.Fatal(err, m.log)
+		case v.Status == journal.RunFailed && v.UndoOf != "" && m.isOpen(): // failed runs stay, and it says what is still owed
+			m.count[pruneOwed]++
+		default:
+			m.lie("an order is deleted, and a child or an undo of it is left", "%s is %s", id, v.Status)
 		}
 	}
 }
