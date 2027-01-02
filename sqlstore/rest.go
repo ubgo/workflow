@@ -16,7 +16,8 @@ import "time"
 //  2. A store that leaves the file free most of the time does not rest.
 //  3. A rest holds back writes alone, for restFor and a write's usual time, which counts for
 //     restFor at most. A renewal goes on, and so does a write whose ctx ends soon
-//     (urgentWithin), such as one near the end of a lease.
+//     (urgentWithin), such as one near the end of a lease: asked while the store rests, not
+//     when it came. One with more time has some left at the end of any rest.
 //  4. A clock that jumps brings one rest at most: each moment is judged once, and the length
 //     of a rest is measured by the monotonic clock.
 //
@@ -49,6 +50,12 @@ type rest struct {
 func (r *rest) wrote(d time.Duration) {
 	r.busy += d
 	r.writes++
+}
+
+// endsSoon reports whether a ctx that ends at end, zero for never, has too little time left
+// to wait for the end of a rest.
+func (r *rest) endsSoon(end time.Time) bool {
+	return !end.IsZero() && end.Sub(r.now()) < urgentWithin
 }
 
 // left is how long the store has to rest from now on, 0 when it may begin a write.
