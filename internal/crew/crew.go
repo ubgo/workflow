@@ -98,7 +98,7 @@ type holders struct {
 type leaseKnown struct {
 	took    time.Time // the claim had given it
 	until   time.Time // it is not over before this
-	isEnded bool      // its worker ended the pass itself
+	isEnded bool      // its worker ended the pass itself, or was not let in
 }
 
 // lostCall is how many workers the store says that a call lost.
@@ -562,6 +562,9 @@ type admitAnswer struct {
 func (b *workerStore) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
 	out, err := around(ctx, b, lives.BeforeAdmit, lives.AfterAdmit, func(ctx context.Context) (admitAnswer, error) {
 		isIn, changes, err := b.Store.Admit(ctx, a)
+		if !isIn && err == nil { // the store gave the run back itself: a limit is full, or the run was moved
+			b.held.with(a.Run, a.Lease, func(k *leaseKnown) { k.isEnded = true })
+		}
 		return admitAnswer{isIn, changes}, err
 	})
 	return out.isIn, out.changes, err
