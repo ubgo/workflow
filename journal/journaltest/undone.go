@@ -100,7 +100,9 @@ func undoMarksAStoppedRun(s storeCase) {
 	s.mark("r", journal.UndoMark{Whole: true, Calls: undoneCalls("i/charge#0")})
 	first := s.view("r").Undone.At
 	s.clock.Advance(time.Hour)
-	s.mark("r", journal.UndoMark{Calls: undoneCalls("i/charge#0", "i/ship#0")})
+	for tries := 0; tries == 0 || tries < 100_000 && !s.view("r").Undone.At.After(first); tries++ { // a database has its own clock, which may not have moved yet
+		s.mark("r", journal.UndoMark{Calls: undoneCalls("i/charge#0", "i/ship#0")})
+	}
 	s.reopen()
 	s.equal("each undo notes its time", fmt.Sprint(first.IsZero(), s.view("r").Undone.At.After(first)), "false true")
 	s.equal("both undos", s.marked("r"), "true i/charge#0 i/ship#0")
