@@ -178,8 +178,9 @@ func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 	}, workflow.Accepts(month)), pay
 }
 
-// office is where a person reads about the order.
+// office is where a person reads about the order with the id.
 type office struct {
+	id    workflow.RunID
 	be    *memory.Backend
 	eng   *engine.Engine
 	till  *till
@@ -191,9 +192,9 @@ type office struct {
 // errNone: this past cannot be, since the library refuses a step of it, or nothing comes of one.
 var errNone = errors.New("no such past")
 
-// play makes the past.
-func (p past) play(ctx context.Context) (*office, error) {
-	o := &office{be: memory.New(), till: &till{refund: p.refund, undo: p.undone, sure: map[string]bool{}, maybe: map[string]bool{}, paid: map[string]bool{}}}
+// play makes the past of the order with the id.
+func (p past) play(ctx context.Context, be *memory.Backend, id workflow.RunID) (*office, error) {
+	o := &office{id: id, be: be, till: &till{refund: p.refund, undo: p.undone, sure: map[string]bool{}, maybe: map[string]bool{}, paid: map[string]bool{}}}
 	o.eng = engine.New(o.be)
 	o.order, o.pay = p.flows(o.till)
 	act, ok := undo.Undoable[string, string](pays{o.till})
@@ -201,7 +202,7 @@ func (p past) play(ctx context.Context) (*office, error) {
 		return nil, errors.New("the charge has no undo")
 	}
 	o.acts = []undo.Action{act}
-	if err := o.run(ctx, o.order, "o"); err == nil {
+	if err := o.run(ctx, o.order, o.id); err == nil {
 		return nil, errors.New("the order did not fail")
 	}
 	if p.later == "a prune" {
@@ -231,14 +232,14 @@ func (o *office) undo(ctx context.Context, p past) error {
 		return nil
 	}
 	before := o.till.asked
-	_, err := undo.Run(ctx, o.be.Inline(), "o", o.acts)
+	_, err := undo.Run(ctx, o.be.Inline(), o.id, o.acts)
 	if o.till.asked == before {
 		return fmt.Errorf("%w: undo asked for nothing: %w", errNone, err)
 	}
 	if p.undone != "cancelled" {
 		return nil
 	}
-	plan, err := undo.Plan(ctx, o.be.Inline(), "o", o.acts)
+	plan, err := undo.Plan(ctx, o.be.Inline(), o.id, o.acts)
 	if err != nil {
 		return err
 	}
@@ -273,14 +274,14 @@ func (o *office) later(ctx context.Context, p past) error {
 	}
 	switch p.later {
 	case "asked again":
-		return reset(o.order, "o", workflow.ResetFrom(from))
+		return reset(o.order, o.id, workflow.ResetFrom(from))
 	case "a new key":
 		if p.place == "an item that failed" {
 			return errNone // the items of a Spawn take new keys by their own names
 		}
-		return reset(o.order, "o", workflow.ResetFrom(from), workflow.NextKey(from))
+		return reset(o.order, o.id, workflow.ResetFrom(from), workflow.NextKey(from))
 	case "a cancel":
-		return o.eng.Cancel(ctx, workflow.RunRef{Flow: "order", ID: "o"})
+		return o.eng.Cancel(ctx, workflow.RunRef{Flow: "order", ID: o.id})
 	case "the child alone":
 		kid, err := o.child(ctx)
 		if err != nil {
@@ -293,33 +294,33 @@ func (o *office) later(ctx context.Context, p past) error {
 
 // prune deletes the first generation of the order while the second one waits, and lets that go on.
 func (o *office) prune(ctx context.Context) error {
-	v, err := o.be.Inline().View(ctx, "o")
+	v, err := o.be.Inline().View(ctx, o.id)
 	if err != nil {
 		return err
 	}
 	if v.Status != journal.RunWaiting {
 		return errNone // it has one generation
 	}
-	if _, err := o.eng.Prune(ctx, time.Now().Add(time.Hour), 100); err != nil {
+	if _, err := o.eng.Prune(ctx, time.Now().Add(time.Hour), 1000); err != nil {
 		return err
 	}
-	if v, err = o.be.Inline().View(ctx, "o"); err != nil {
+	if v, err = o.be.Inline().View(ctx, o.id); err != nil {
 		return err
 	}
 	if len(v.Past) != 1 || v.Past[0].Pruned == nil {
 		return errNone
 	}
-	if err := workflow.Send(ctx, o.eng, workflow.RunRef{Flow: "order", ID: "o"}, month, "june"); err != nil {
+	if err := workflow.Send(ctx, o.eng, workflow.RunRef{Flow: "order", ID: o.id}, month, "june"); err != nil {
 		return err
 	}
-	if err := o.run(ctx, o.order, "o"); err == nil {
+	if err := o.run(ctx, o.order, o.id); err == nil {
 		return errors.New("the order did not fail after the prune")
 	}
 	return nil
 }
 
 func (o *office) child(ctx context.Context) (workflow.RunID, error) {
-	v, err := o.be.Inline().View(ctx, "o")
+	v, err := o.be.Inline().View(ctx, o.id)
 	if err != nil {
 		return "", err
 	}
@@ -336,7 +337,7 @@ func (o *office) child(ctx context.Context) (workflow.RunID, error) {
 // text is what one reader tells of one run.
 type text struct{ who, says string }
 
-var hashes = regexp.MustCompile(`\b[0-9a-f]{8,}\b|\d{4}-\d\d-\d\dT?[ \d:.]*Z?`)
+var hashes = regexp.MustCompile(`\border-\d+\b|\b[0-9a-f]{8,}\b|\d{4}-\d\d-\d\dT?[ \d:.]*Z?`)
 
 // texts are all that a person can read about the order and its child.
 func (o *office) texts(ctx context.Context, url string) (out []text, err error) {
@@ -346,7 +347,7 @@ func (o *office) texts(ctx context.Context, url string) (out []text, err error) 
 		cli.Run(ctx, args, cli.Options{Stdout: &b, Stderr: &b, Getenv: func(k string) string { return env[k] }})
 		return b.String()
 	}
-	runs := []workflow.RunID{"o"}
+	runs := []workflow.RunID{o.id}
 	if kid, err := o.child(ctx); err == nil {
 		runs = append(runs, kid)
 	}
@@ -417,8 +418,9 @@ func TestEachTextNamesWhatMayHaveGivenThePaymentBack(t *testing.T) {
 	defer srv.Close()
 
 	said, cells, seen := map[text]bool{}, 0, map[string]bool{}
-	for _, p := range pasts() {
-		o, err := p.play(ctx)
+	be := memory.New() // one for all: to make the tables of one on a server takes longer than a past
+	for i, p := range pasts() {
+		o, err := p.play(ctx, be, workflow.RunID(fmt.Sprintf("order-%d", i)))
 		if errors.Is(err, errNone) {
 			continue
 		}
@@ -500,7 +502,7 @@ func (o *office) back() (maybe, sure bool) {
 // holdPlan holds undo.Plan to what the till knows, with the undo action and without it.
 func (o *office) holdPlan(ctx context.Context, t *testing.T, p past, acts []undo.Action, said map[text]bool) {
 	t.Helper()
-	plan, err := undo.Plan(ctx, o.be.Inline(), "o", acts)
+	plan, err := undo.Plan(ctx, o.be.Inline(), o.id, acts)
 	if err != nil && len(plan.NotCovered) == 0 {
 		t.Errorf("%v: no plan: %v", p, err)
 		return
