@@ -68,7 +68,8 @@ func TestABranchThatStandsStillIsLogged(t *testing.T) {
 	const line = "a Go branch of it stands still"
 	for name, comesBack := range map[string]bool{"it is blocked": false, "it computes for long": true} {
 		t.Run(name, func(t *testing.T) {
-			r := newRig(t, engine.Grace(20*time.Millisecond))
+			// a worker hears of a cancel when it renews its lease, after a third of it
+			r := newRig(t, engine.Grace(20*time.Millisecond), engine.Lease(3*time.Second))
 			items := make(chan string)
 			if !comesBack {
 				defer close(items)
