@@ -276,7 +276,9 @@ func stackOf(v any) (stack []byte) {
 	stack = debug.Stack()
 	defer func() { _ = recover() }() // v may be the app's
 	if s, ok := v.(interface{ Stack() []byte }); ok {
-		stack = s.Stack()
+		if own := s.Stack(); len(own) > 0 {
+			stack = own
+		}
 	}
 	return stack
 }

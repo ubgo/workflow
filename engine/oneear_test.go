@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -199,6 +200,33 @@ func TestABrokenListenerIsOpenedOnceForAllWorkers(t *testing.T) {
 	}
 	if now, ever := be.count(); now != 0 || ever != 2 {
 		t.Errorf("%d listeners were opened and %d are open, want 2 and 0", ever, now)
+	}
+}
+
+// deafEars is a backend whose Listen always fails.
+type deafEars struct {
+	backend.Backend
+	calls toldCount
+}
+
+func (d *deafEars) Has(c backend.Capability) bool { return c == backend.CapNotify }
+
+func (d *deafEars) Listen(context.Context, func()) error {
+	d.calls.Add(1)
+	return errors.New("listen: refused")
+}
+
+// TestAListenerThatIsRefusedFillsNoLog: Listen is tried again after each poll, and the log
+// says it once in a minute.
+func TestAListenerThatIsRefusedFillsNoLog(t *testing.T) {
+	r := newFakeRig(t)
+	be := &deafEars{Backend: r.be}
+	r.eng = r.engineOn(be, engine.Poll(time.Second))
+	w, ended := earWorker(r, "")
+	r.eventually("ten tries", func() bool { r.fk.Advance(time.Second); return be.calls.Load() >= 10 })
+	drainEar(r, w, ended)
+	if n := strings.Count(r.log.String(), "listen: refused"); n != 1 {
+		t.Errorf("%d lines for %d tries, want one a minute", n, be.calls.Load())
 	}
 }
 

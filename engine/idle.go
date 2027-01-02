@@ -210,18 +210,21 @@ func (e *Engine) hear(ctx context.Context) (leave func() <-chan struct{}) {
 }
 
 // listen runs the backend's notifier until ctx ends. A failure, a panic
-// included, is logged and Listen is called again after one poll.
+// included, is logged, once a minute at most, and Listen is called again after one poll.
 func (e *Engine) listen(ctx context.Context) {
 	n, err := backend.As[backend.Notifier](e.be, backend.CapNotify)
 	if err != nil {
 		return
 	}
+	var failed seldom
 	for ctx.Err() == nil {
 		err := guard("Listen", func() error { return n.Listen(ctx, e.Wake) })
 		if ctx.Err() != nil {
 			return
 		}
-		e.logf(slog.LevelWarn, "the backend's notifier stopped; listening again after one poll", "err", err)
+		if leftOut, ok := failed.line(); ok {
+			e.logf(slog.LevelWarn, "the backend's notifier stopped; listening again after each poll", "err", err, "left out", leftOut)
+		}
 		t := e.opt.clock.NewTimer(e.opt.poll)
 		select {
 		case <-ctx.Done():

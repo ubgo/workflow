@@ -21,9 +21,21 @@ type oddStack struct{}
 
 func (oddStack) Stack() []byte { panic("and its stack has one") }
 
+// noStack is a value whose Stack knows nothing.
+type noStack struct{}
+
+func (noStack) Stack() []byte { return nil }
+
 // TestTheLogSaysWhereAStartPanicked: the log of a relay names the function of the app that
 // panicked, in a start interceptor, and in a function that the relay calls itself.
 func TestTheLogSaysWhereAStartPanicked(t *testing.T) {
+	for name, v := range map[string]any{"a Stack that panics": oddStack{}, "an empty Stack": noStack{}} {
+		t.Run(name, func(t *testing.T) { panicsTwice(t, v) })
+	}
+}
+
+// panicsTwice relays an entry whose start panics, and then OnDead, with v.
+func panicsTwice(t *testing.T, v any) {
 	r := newRig(t, enginetest.SQLite())
 	var log bytes.Buffer
 	ob, err := outbox.New(r.st.DB(), r.e.Dialect(), outbox.WithLogger(slog.New(slog.NewTextHandler(&log, nil))))
@@ -38,7 +50,7 @@ func TestTheLogSaysWhereAStartPanicked(t *testing.T) {
 	}))
 	r.write(t, true, ship, order{Test: t.Name(), ID: "a"})
 	relay, err := ob.NewRelay(host, []outbox.Route{outbox.Target(ship)}, outbox.WithMaxAttempts(1),
-		outbox.WithOnDead(func(context.Context, outbox.DeadEntry, error) { panic(oddStack{}) }))
+		outbox.WithOnDead(func(context.Context, outbox.DeadEntry, error) { panic(v) }))
 	if err != nil {
 		t.Fatal(err)
 	}

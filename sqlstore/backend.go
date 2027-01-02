@@ -49,7 +49,7 @@ func (b *Backend) Listen(ctx context.Context, wake func()) error {
 		return fmt.Errorf("%w: no Listener (WithListener)", ErrInvalid)
 	}
 	if p, ok := b.s.listener.(PoolListener); ok && p.Pool() == b.s.db {
-		held := int(b.s.listening.Add(1))
+		held := int(b.s.listening.Add(1)) // for a moment with one that is being closed: the next try gets its place
 		defer b.s.listening.Add(-1)
 		if open := b.s.db.Stats().MaxOpenConnections; open > 0 && held >= open {
 			return fmt.Errorf("sqlstore: the pool has %d connections (SetMaxOpenConns) and its listeners would hold them all, with none left for work: "+
