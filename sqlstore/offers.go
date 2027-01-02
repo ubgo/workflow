@@ -35,6 +35,8 @@ import (
 //  6. A write offers no part more than its first offerMax waiters, and writes only those
 //     that have no offer yet. So neither a cap raised by thousands nor the runs that
 //     end under it make a long write, and each admission brings in the next waiter.
+//     Workers that die with offerMax runs of a part before an admission hold up the
+//     waiters behind them until their leases end.
 //
 // The waiters are read through an index of their own, so a freed slot costs the
 // same with 100,000 waiters as with ten, and a paused waiter is never read.
