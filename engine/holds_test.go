@@ -159,3 +159,43 @@ func TestAWorkerThatGetsAKeyTakesItsRunBack(t *testing.T) {
 		t.Errorf("with the key: %v (%v)", got, err)
 	}
 }
+
+// lineNeed is a lateKey that names its key with the line end of the file it was read from.
+type lineNeed struct{ lateKey }
+
+func (c lineNeed) Holds(string) bool { return false }
+
+func (c lineNeed) Unmarshal(ctx context.Context, i journal.CodecInfo, b []byte, v any) error {
+	if !c.has.Load() {
+		c.lacks.Add(1)
+		return &journal.MissingKeyError{Need: "seal:k7\n"}
+	}
+	return c.Codec.Unmarshal(ctx, i, b, v)
+}
+
+// TestANeedOfTwoLinesIsNotKept: no store could look for such a need, so the run is given
+// back without it, the log says so, and the worker tries again until the key is there.
+func TestANeedOfTwoLinesIsNotKept(t *testing.T) {
+	r, be := newLooksRig(t)
+	var has atomic.Bool
+	var lacks atomic.Int32
+	c := lineNeed{lateKey{codec.JSON(), &has, &lacks}}
+	eng := r.engineOn(be, engine.Node("n"), engine.Codec(c), engine.GiveBackDelay(time.Millisecond))
+	fl := tickFlow("line")
+	h, err := fl.Start(r.ctx, eng, in{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.worker(eng, defs(fl))
+	r.eventually("the run to be tried again", func() bool { return lacks.Load() > 1 })
+	if row, err := r.be.Get(r.ctx, h.Ref()); err != nil || len(row.NeedsKey) != 0 {
+		t.Errorf("the run needs %q, %v", row.NeedsKey, err)
+	}
+	if log := r.log.String(); !strings.Contains(log, "no run can wait for") {
+		t.Errorf("the log does not name the need:\n%s", log)
+	}
+	has.Store(true)
+	if got, err := h.Result(r.ctx); err != nil || got.N != 1 {
+		t.Errorf("with the key: %v (%v)", got, err)
+	}
+}

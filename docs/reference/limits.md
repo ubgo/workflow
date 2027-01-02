@@ -12,6 +12,7 @@ What the library does not do, and the numbers at which it stops. Read it once be
 | Length of a run's key, and of the id given with [`RunIDOf`](https://pkg.go.dev/github.com/ubgo/workflow#RunIDOf) | 255 bytes | no |
 | Length of a label | 128 bytes for the name, 1,000 for the value | no |
 | Length of a queue's name, and of a worker's ([`Node`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Node)) | 128 bytes | no |
+| Length of a [`Codec`](https://pkg.go.dev/github.com/ubgo/workflow/journal#Codec)'s name, and of the id of its hash key | 128 bytes | no |
 | How often a call may be put off with `Snooze` | 100 times | no |
 | Crashes while a call runs, until it fails | 5 | [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) |
 | Passes in a row with a write too big for its time, until the run fails | 5 | [`MaxReclaims`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxReclaims) |

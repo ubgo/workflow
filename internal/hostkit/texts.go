@@ -1,12 +1,14 @@
 package hostkit
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ubgo/workflow/journal"
@@ -20,6 +22,7 @@ const (
 	maxQueue      = 128
 	maxFlow       = 128 // as in the root package, which checks the names it is given (validID)
 	maxNode       = 128
+	maxCodecName  = 128 // of a codec, and of the id of a key
 )
 
 // CheckLabels refuses labels that some backend could not keep.
@@ -77,14 +80,32 @@ func CheckName(what, s string) error {
 }
 
 // CheckCodec refuses a codec whose names would come back from a store as another text:
-// nobody could read what it wrote. The id of a hash key may be empty: a run saves it behind
-// a word of its own.
+// nobody could read what it wrote, or no worker claim its runs. The id of a hash key may be
+// empty: a run saves it behind a word of its own.
 func CheckCodec(c journal.Codec) error {
-	if err := CheckName("the name of the codec", c.Name()); err != nil {
+	name := c.Name()
+	if err := cmp.Or(CheckName("the name of the codec", name), checkLine("the name of the codec", name, maxCodecName)); err != nil {
 		return err
 	}
 	if k, ok := c.(journal.KeyHasher); ok {
-		return CheckText("the id of the codec's hash key", k.KeyHashID())
+		return checkLine("the id of the codec's hash key", k.KeyHashID(), maxCodecName)
+	}
+	return nil
+}
+
+// CheckNeed refuses a journal.MissingKeyError.Need that no store could look for.
+func CheckNeed(need string) error {
+	return checkLine("the need of a MissingKeyError", need, len("codec:")+maxCodecName)
+}
+
+// checkLine is checkText for a text that a store may keep as one line of several, as the
+// needs of a run: with a line end in it, it would be two others.
+func checkLine(what, s string, most int) error {
+	if err := checkText(what, s, most); err != nil {
+		return err
+	}
+	if strings.ContainsFunc(s, unicode.IsControl) {
+		return fmt.Errorf("%w: %s, %.20q, has a control character, such as the line end of the file it was read from", journal.ErrMisuse, what, s)
 	}
 	return nil
 }

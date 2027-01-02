@@ -43,10 +43,10 @@ type CodecInfo struct {
 type Codec interface {
 	// Name is saved beside each payload, and says later who can read it: a
 	// host opens a payload only with its own codec of that name, or as JSON.
-	// So a codec keeps its name for as long as its payloads are kept. It is UTF-8, not
-	// empty and with no zero byte: with any other name a run, a worker and a send are
-	// refused with ErrMisuse before anything happens. The same holds for KeyHashID, which
-	// may be empty.
+	// So a codec keeps its name for as long as its payloads are kept. It is UTF-8 of 1
+	// to 128 bytes with no control character, such as a line end: with any other name a
+	// run, a worker and a send are refused with ErrMisuse before anything happens. The same
+	// holds for KeyHashID, which may be empty.
 	Name() string
 	// Marshal encodes v, which the library passes as JSON that is ready
 	// (json.RawMessage).
@@ -95,7 +95,10 @@ type KeyHolder interface {
 // on: a codec that returns this error for a key says in KeyHolder.Holds which
 // keys it has.
 type MissingKeyError struct {
-	Need string // "codec:<name>", "seal:<key id>" or "hash:<key id>"
+	// Need is "codec:<name>", "seal:<key id>" or "hash:<key id>", and follows the rule of
+	// Codec.Name after the colon. An engine logs any other and gives the run back without
+	// it, so any worker may claim the run.
+	Need string
 }
 
 // Error names what is missing.

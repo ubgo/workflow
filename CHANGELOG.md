@@ -554,6 +554,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `undo`: a refusal says that an undo of the charge began, when nobody knows whether that gave the money back or when it was cancelled. Without the undo action, or with a closed payload, it said only to give the charge back by hand, which could pay it twice. The same holds for a child whose run is gone.
 - `undo`: `PlannedEffect.Began` says that an undo of the payment began and nobody knows whether it worked. `Plan` showed it like one that nobody had tried to give back.
 - `journal`: the plan of a reset, the list of a refusal and `Standings` say that an undo began also of a `Spawn` and of a pruned generation. `undo` no longer says it of a generation that was pruned before the undo began: that one gave nothing of it back. `View.UndoBeganOver` answers it, and `View.UndoBeganIn` for a child.
+- The name of a codec and the id of its hash key have at most 128 bytes and no control character: with a line end in the id, as from a file, no worker on SQL ever claimed a run, and nothing said so. Such a start is now refused with `ErrMisuse`. A `MissingKeyError.Need` like that is logged, and the run is tried again by any worker.
 
 ## [0.3.0, every module] - not released yet
 

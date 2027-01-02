@@ -18,7 +18,7 @@ type Route struct {
 
 // Target is the Route of fl. The relay starts its entries with fl.Start, so with the
 // version, the queue and the limits fl has in the relay's process, not those it had
-// where Write was called.
+// where Write was called. A field of the input that fl's type does not have is dropped.
 func Target[In, Out any](fl workflow.Flow[In, Out]) Route {
 	start := func(ctx context.Context, h workflow.Host, input []byte, opts []workflow.StartOption) (workflow.RunRef, error) {
 		var in In

@@ -305,7 +305,7 @@ func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []strin
 		p.e.logf(slog.LevelWarn, "give back failed: no clock", "run", p.id, "err", err)
 		return nil, err
 	}
-	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: needs, BodyUnsure: p.body.unsure, BodyKeyed: p.body.keyed, Unbegun: !p.body.began}
+	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: p.keepable(needs), BodyUnsure: p.body.unsure, BodyKeyed: p.body.keyed, Unbegun: !p.body.began}
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}
@@ -317,6 +317,18 @@ func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []strin
 		p.e.logf(slog.LevelWarn, "give back failed", "run", p.id, "err", err)
 	}
 	return nil, err
+}
+
+// keepable is needs without those that no store could look for, which are logged: with one
+// of them the run would be given back to no worker. Without it any worker tries it again.
+func (p *pass) keepable(needs []string) []string {
+	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool {
+		err := hostkit.CheckNeed(need)
+		if err != nil {
+			p.e.logf(slog.LevelError, "the codec named a key that no run can wait for", "run", p.id, "err", err)
+		}
+		return err != nil
+	})
 }
 
 // holding runs fn while the run is leased and before the pass. When fn

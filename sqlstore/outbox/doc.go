@@ -36,6 +36,12 @@
 // sqlstore/pgxtx. For changes that other programs make to a table, [ChangeTrigger] is a
 // database trigger that writes the entries.
 //
+// # Deploys
+//
+// The run starts with the input as the relay's own code knows it: a relay that runs an older
+// release drops a field that it does not know, and nothing says so. So when the input of a
+// flow gets a new field, deploy the relays first, and then the programs that call [Write].
+//
 // # How often a run starts
 //
 // Once. A relay that dies after it started a run relays the entry again, and finds that
