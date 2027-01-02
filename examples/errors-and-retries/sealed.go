@@ -46,7 +46,8 @@ func unsealed(ctx context.Context, w io.Writer, dir string, sendKey bool, opts .
 		}, opts...)
 	})
 	store := journal.WithCodec(filestore.Dir(dir), &keyService{Codec: codec.JSON(), away: true})
-	_, err = workflow.RunInline(ctx, flow, Payment{Order: "o-9", Cents: 2500}, workflow.Store(store), workflow.Clock(clock.NewFake(time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC))))
+	clk := clock.NewFake(time.Date(2026, 5, 4, 9, 0, 0, 0, time.UTC))
+	_, err = workflow.RunInline(ctx, flow, Payment{Order: "o-9", Cents: 2500}, workflow.Store(store), workflow.Clock(clk))
 	return len(taken), err
 }
 

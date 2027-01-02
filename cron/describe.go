@@ -60,9 +60,10 @@ func durationWords(d time.Duration) string {
 func (it item) single() bool { return it.form == formValue }
 
 // readItems reads a field that Parse has accepted, as what it fires at. Sunday given as
-// 7 reads as 0, and a range over both, "0-7", as 0-6. What is written twice is named once. A step that goes past the end of its range leaves the first value alone,
-// and one that does not divide its field is no period: "*/45" is the minutes 0 and 45,
-// 45 minutes and then 15 apart.
+// 7 reads as 0, and a range over both, "0-7", as 0-6. What is written twice is named once.
+// A step that goes past the end of its range leaves the first value alone, and one that
+// does not divide its field is no period: "*/45" is the minutes 0 and 45, 45 minutes and
+// then 15 apart.
 func readItems(text string, position int) []item {
 	f := fields[position]
 	items, _ := parseItems(text, f)
