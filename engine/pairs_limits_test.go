@@ -46,7 +46,9 @@ func TestARaisedMaximumReachesWhoWaitsAtTheNextAdmission(t *testing.T) {
 				}
 			}
 			stop := r.deploy(first)
-			hs := startAll(r, first, "a", "b", "c")
+			hs := startAll(r, first, "a")
+			r.idle(r.eng) // it has the place before the others ask
+			hs = append(hs, startAll(r, first, "b", "c")...)
 			r.idle(r.eng)
 			waiting := hs[1:]
 			if c.byHand {
