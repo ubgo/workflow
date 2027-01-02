@@ -1,6 +1,7 @@
 package admin_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,6 +80,60 @@ func TestAdviceAfterACompensation(t *testing.T) {
 				if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: from}); err != nil {
 					t.Fatalf("the reset it advises: %v", err)
 				}
+			}
+		})
+	}
+}
+
+// A refund worked in the first attempt, sent by code that had forgotten its link. After a reset
+// the code has the link, and the bank refuses it, since the money is back. Nobody knows then
+// whether the charge was given back, so the advice is the reset from the refund, and never one
+// from the charge, whichever call the run failed by.
+func TestAdviceAfterARefundThatWorkedWithoutItsLink(t *testing.T) {
+	for name, by := range map[string]string{"the run failed by the charge": "card#0", "by the refund": "refund#0", "by a call after it": "mail#0", "by its own code": ""} {
+		t.Run(name, func(t *testing.T) {
+			wd, attempt := newWorld(t), 1
+			once := workflow.Retry(workflow.RetryPolicy{Attempts: 1})
+			lost := errors.New("reply lost")
+			fl := workflow.Define("order", func(ctx workflow.Ctx, o order) (receipt, error) {
+				_, charged := workflow.Do(ctx, "card", giver{"card", true, lost}, o, once)
+				back, to := giver{"refund", true, nil}, ctx
+				if attempt > 1 {
+					paid, _ := workflow.LastCall(ctx)
+					back.err, to = workflow.Permanent(errors.New("it is back already")), workflow.Compensating(ctx, paid)
+				}
+				_, refused := workflow.Do(to, "refund", back, o, once)
+				_, mailed := workflow.Do(ctx, "mail", giver{"mail", true, workflow.Permanent(errors.New("no such address"))}, o, once)
+				if attempt == 1 {
+					return receipt{}, workflow.Permanent(errors.New("no courier"))
+				}
+				return receipt{}, workflow.Permanent(cmp.Or(map[string]error{"card#0": charged, "refund#0": refused, "mail#0": mailed}[by], errors.New("no courier")))
+			})
+			eng := wd.serve(fl)
+			h, err := fl.Start(wd.ctx, eng, order{ID: "o1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			wd.idle()
+			attempt = 2
+			if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: "refund#0"}); err != nil {
+				t.Fatal(err)
+			}
+			wd.idle()
+			d, err := admin.New(eng).Run(wd.ctx, h.Ref().ID)
+			if err != nil || d.Status != workflow.StatusFailed || d.Attempt != 2 {
+				t.Fatalf("setting: %s, attempt %d, %v", d.Status, d.Attempt, err)
+			}
+			at := slices.IndexFunc(d.Advice.Steps, func(s admin.Step) bool { return s.Op == admin.OpReset })
+			if at < 0 || !strings.Contains(d.Advice.Steps[at].Title, "eset it from refund#0") ||
+				!strings.Contains(d.Advice.Steps[at].Detail, "Nobody knows whether refund#0 gave back card#0") {
+				t.Fatalf("got %+v, want a reset from refund#0 that says what nobody knows", d.Advice.Steps)
+			}
+			if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: "card#0"}); !errors.As(err, new(*journal.ForwardError)) {
+				t.Errorf("a reset from the charge: %v, want a refusal", err)
+			}
+			if err := eng.Reset(wd.ctx, h.Ref(), journal.ResetRequest{From: "refund#0"}); err != nil {
+				t.Errorf("the reset it advises: %v", err)
 			}
 		})
 	}

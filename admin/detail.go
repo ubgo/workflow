@@ -67,7 +67,7 @@ func (a *Admin) RunWith(ctx context.Context, id workflow.RunID, page CallPage) (
 		if err != nil {
 			return RunDetail{}, err
 		}
-		a.history(&d, v, page)
+		a.history(&d, v, page, a.undid(ctx, v))
 	}
 	if page.From > 0 {
 		return d, nil // a later page carries the row and its calls only
@@ -110,10 +110,7 @@ const (
 // which the library says something else. All of them, when the history cannot be read whole.
 func (a *Admin) notBack(ctx context.Context, d RunDetail) map[string]string {
 	out := map[string]string{}
-	read := func(id journal.RunID) (journal.View, error) {
-		return history.Read(ctx, a.eng.Backend(), workflow.RunRef{ID: id})
-	}
-	err := journal.Standings(read, d.ID, func(x journal.Standing) error {
+	err := journal.Standings(a.reader(ctx), d.ID, func(x journal.Standing) error {
 		for _, r := range d.undos {
 			was := out[r.Compensates]
 			switch {
@@ -187,8 +184,41 @@ func (a *Admin) changedChild(ctx context.Context, cs []Child) (workflow.RunID, b
 	return "", false
 }
 
-// history fills a run's calls, attempts and children from its view.
-func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
+// undid are the calls of the run that gave something back, or may have. By its own answer a
+// refund that was refused did not. Standings may say that it did all the same, when an older
+// attempt had the money back by code without the link: a reset of a stopped run asks that too.
+func (a *Admin) undid(ctx context.Context, v journal.View) map[journal.CallPlace]bool {
+	out := v.MayHaveUndone()
+	isRefused := func(r journal.Record) bool { return r.Compensates != "" && r.Declined() }
+	if !v.Status.Stopped() || !slices.ContainsFunc(v.Records, isRefused) {
+		return out
+	}
+	err := journal.Standings(a.reader(ctx), v.Run, func(x journal.Standing) error {
+		if x.By != "" {
+			out[x.ByCall] = true
+		}
+		return nil
+	})
+	if err != nil { // nobody can say, so each of them may have
+		for _, r := range v.Records {
+			if isRefused(r) {
+				out[journal.CallPlace{Run: v.Run, Generation: v.Generation, Attempt: v.Attempt, Key: r.Key}] = true
+			}
+		}
+	}
+	return out
+}
+
+// reader reads the history of any run.
+func (a *Admin) reader(ctx context.Context) journal.ReadRun {
+	return func(id journal.RunID) (journal.View, error) {
+		return history.Read(ctx, a.eng.Backend(), workflow.RunRef{ID: id})
+	}
+}
+
+// history fills a run's calls, attempts and children from its view. undid are the calls that
+// gave something back, or may have.
+func (a *Admin) history(d *RunDetail, v journal.View, page CallPage, undid map[journal.CallPlace]bool) {
 	d.History = true
 	d.Job = !slices.ContainsFunc(v.Records, journal.Record.RunsOrWaits)
 	d.UndoBegan = v.UndoBegan()
@@ -197,7 +227,6 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 	recs := slices.Clone(v.Records)
 	slices.SortStableFunc(recs, func(x, y journal.Record) int { return cmp.Compare(x.Seq, y.Seq) })
 	d.CallsTotal = len(recs)
-	undid := v.MayHaveUndone()
 	for _, r := range recs {
 		if inFlight(r) {
 			d.running = append(d.running, r.Key)
@@ -207,7 +236,7 @@ func (a *Admin) history(d *RunDetail, v journal.View, page CallPage) {
 			d.failedLater = false
 		}
 		if d.failed != "" && r.Key == d.failed {
-			d.failedLater = !slices.ContainsFunc(d.undos, journal.Record.Unknown)
+			d.failedLater = !slices.ContainsFunc(d.undos, func(u journal.Record) bool { return u.Status != journal.StatusDone })
 		}
 	}
 	from := min(page.From, len(recs))
