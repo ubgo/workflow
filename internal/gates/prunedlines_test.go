@@ -51,7 +51,6 @@ var historyReaders = map[string]string{
 	"journal/plan_beside.go besideFailed":      "names calls, and notesOnOlder tells of a line",
 	"journal/plan_beside.go notesOnBeside":     "the current attempt",
 	"journal/plannotes.go noteOnBody":          "the current attempt",
-	"journal/plan.go run":                      "has the notes of a line from notesOnOlder",
 	"journal/judge.go hasEarlierAttempt":       "for a line on a page that names the children left behind: those of a pruned one are gone",
 	"journal/left.go emptiedCalls":             "the word of a child that is lost empties no call",
 	"journal/left.go leftByGroup":              "a word that is not found counts as something left",
