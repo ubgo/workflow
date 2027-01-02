@@ -1,0 +1,17 @@
+go 1.27.1
+
+toolchain go1.27.4
+
+use (
+	./old
+	./old/lib
+	./old/sqlstore
+	../apps/waits
+	../apps/seedbank
+)
+
+replace (
+	github.com/ubgo/workflow v0.0.0 => ./old
+	github.com/ubgo/workflow/lib v0.0.0 => ./old/lib
+	github.com/ubgo/workflow/sqlstore v0.0.0 => ./old/sqlstore
+)

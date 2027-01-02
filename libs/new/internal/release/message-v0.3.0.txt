@@ -1,0 +1,3 @@
+v0.3.0: every module requires the release instead of the candidate
+
+Use case: an app that runs "go get github.com/ubgo/workflow/sqlstore@v0.3" gets one version of every module of this repository. The candidate asked for v0.3.0-rc.1 of its sisters; a release has to ask for releases. The changelog has the date.

@@ -1,0 +1,162 @@
+package enginetest_test
+
+import (
+	"database/sql"
+	"sync"
+	"testing"
+
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/sqlstore/enginetest"
+)
+
+// TestCancelMatchingLocksItsPageInOneWalk (Postgres): the runs of one
+// page are of any depth, in the order of their ids. While the deepest is in
+// other hands, the cancel holds none above it, whichever comes first.
+func TestCancelMatchingLocksItsPageInOneWalk(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	r := newDeadRig(t, e)
+	top := r.running(nil)
+	ids := r.spawn(top, "m#0", 2, nil)
+	deep := r.spawn(r.take(ids[1])[0], "m#0", 1, func(k *backend.NewRun) { k.ID = "zz-" + k.ID })[0]
+	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", deep)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, _, err := r.be.CancelMatching(r.ctx, backend.RunQuery{}); err != nil {
+			t.Error(err)
+		}
+	})
+	r.blocked(1)
+	r.free("the cancel", top.Row.ID, ids[0], ids[1])
+	release()
+	wg.Wait()
+	if s := r.status(deep); s != journal.RunCancelled {
+		t.Fatalf("the deepest run is %s, want cancelled", s)
+	}
+}
+
+// TestCancelMatchingLocksParentsInTheWalk (Postgres): the runs it ends
+// have parents of any depth, which it does not end. While the deeper parent is in
+// other hands, the cancel does not hold the other.
+func TestCancelMatchingLocksParentsInTheWalk(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	r := newDeadRig(t, e)
+	top := r.running(nil)
+	r.called(top, "c#0", "mid")
+	mid := childRun(top, "c#0", "mid", 0, 0)
+	r.add(mid)
+	r.spawn(r.take(mid.ID)[0], "m#0", 1, nil)
+	r.spawn(top, "m#0", 1, func(k *backend.NewRun) { k.ID = "00-" + k.ID }) // of the shallow parent, and the page's first
+	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", mid.ID)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if n, _, err := r.be.CancelMatching(r.ctx, backend.RunQuery{Flow: "kids"}); err != nil || n != 2 {
+			t.Errorf("the cancel: %d runs, %v; want 2", n, err)
+		}
+	})
+	r.blocked(1)
+	r.free("the cancel", top.Row.ID)
+	release()
+	wg.Wait()
+}
+
+// TestARetryLocksInOneWalk (Postgres): a start changes the old child
+// it read without a lock, so it runs again and locks that one too. The same call
+// names a child with a run below it, deeper than the old one: while that run is
+// in other hands, the second try holds neither.
+func TestARetryLocksInOneWalk(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	r := newDeadRig(t, e)
+	x := r.replace(func(backend.Claimed) {})
+	key := x.key + "2"
+	r.called(x.parent, "two#0", key)
+	two := childRun(x.parent, "two#0", key, 0, 0)
+	r.add(two)
+	deep := r.spawn(r.take(two.ID)[0], "m#0", 1, nil)[0]
+
+	db := e.Open(t, r.loc).DB()
+	release := holdRow(t, db, r.loc+"runs", x.parent.Row.ID)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		anew := childRun(x.parent, "pay#0", journal.WithDecline(x.key, 1), 0, 0)
+		anew.Parent.Identity = x.key
+		cs, err := r.be.Create(r.ctx, childRun(x.parent, "two#0", key, 0, 0), anew)
+		if err != nil || !cs[1].Stopping {
+			t.Errorf("the start: %+v, %v; want the new child to wait", cs, err)
+		}
+	})
+	r.blocked(1) // the first try, at the parent, with the deep run locked
+	var tx *sql.Tx
+	next := make(chan error, 1)
+	go func() {
+		var err error
+		if tx, err = db.BeginTx(r.ctx, nil); err == nil {
+			_, err = tx.ExecContext(r.ctx, "SELECT id FROM "+r.loc+"runs WHERE id = $1 FOR UPDATE", string(deep))
+		}
+		next <- err
+	}()
+	r.blocked(2)
+	release()
+	if err := <-next; err != nil { // the first try is over
+		t.Fatal(err)
+	}
+	r.blocked(1)
+	r.free("the second try", x.old.Row.ID, two.ID, x.parent.Row.ID)
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+}
+
+// TestAnEndThatGoesDownLocksTheChildrenFirst (Postgres): an end that
+// cancels the run's children finds out that it has some with the run locked, and
+// lets go of it before it locks them. While a child is in other hands, the end
+// does not hold the run.
+func TestAnEndThatGoesDownLocksTheChildrenFirst(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	for _, status := range []journal.RunStatus{journal.RunDone, journal.RunCancelled} {
+		r := newDeadRig(t, e)
+		top := r.running(nil)
+		kid := r.spawn(top, "m#0", 1, nil)[0]
+		release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", kid)
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if _, err := r.be.Settle(r.ctx, top.Lease, journal.Settlement{Run: top.Row.ID, Status: status}); err != nil {
+				t.Errorf("the end %s: %v", status, err)
+			}
+		})
+		r.blocked(1)
+		r.free("the end", top.Row.ID)
+		release()
+		wg.Wait()
+	}
+}
+
+// TestAnEndInTheAppsTransactionLocksTheChildrenFirst (Postgres): a settlement in
+// the app's own transaction cannot be run again, so it locks the live children
+// of the run before the run itself, whether or not another write holds one.
+func TestAnEndInTheAppsTransactionLocksTheChildrenFirst(t *testing.T) {
+	e := enginetest.PostgresOnly(t)
+	r := newDeadRig(t, e)
+	top := r.running(nil)
+	kid := r.spawn(top, "m#0", 1, nil)[0]
+	release := holdRow(t, e.Open(t, r.loc).DB(), r.loc+"runs", kid)
+	tx, err := r.s.DB().BeginTx(r.ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := r.s.Backend().SettleTx(r.ctx, tx, top.Lease, journal.Settlement{Run: top.Row.ID, Status: journal.RunDone}); err != nil {
+			t.Errorf("the end: %v", err)
+		}
+	})
+	r.blocked(1)
+	r.free("the end", top.Row.ID)
+	release()
+	wg.Wait()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}

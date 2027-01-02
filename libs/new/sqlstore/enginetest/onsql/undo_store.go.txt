@@ -1,0 +1,20 @@
+package undo_test
+
+import (
+	"context"
+
+	"github.com/ubgo/workflow/journal"
+	"github.com/ubgo/workflow/memory"
+)
+
+type testStore = journal.InlineStore
+
+func newStore() testStore { return memory.New().Inline() }
+
+func prune(s testStore) error { return memory.PruneAll(s) }
+
+func cancelRun(ctx context.Context, s testStore, run journal.RunID) error {
+	return memory.CancelRun(ctx, s, run)
+}
+
+func closeStore(s testStore) { memory.CloseStore(s) }

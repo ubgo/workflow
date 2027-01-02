@@ -1,0 +1,13 @@
+# Names in the pages that are no name of this repository, one in a line. A name that no page has
+# any more is refused, so the list stays short.
+BookOrder # a type of an app, in a table
+Card # a type of an app, in a sentence
+Equal # a method that a type of an app may have
+HttpOnly # of a cookie
+MarshalText # of Go
+MaxWorkers # of River
+NaN # a number
+SameSite # of a cookie
+Secure # of a cookie
+System # a page of the admin
+sentry.NewHub # of sentry-go

@@ -1,0 +1,151 @@
+package undo_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/journal"
+)
+
+// A child charges, is refused the parcel, and its error ends with the list of what it left. The
+// order gives that back, or tries to, and returns the error of the child. The last word about the
+// money has to be that of the order: who reads the list of the child alone pays back once more.
+func TestTheLastWordAboutTheMoneyIsTheRunsOwn(t *testing.T) {
+	const list = "may still stand: "
+	open := onList("parcel#0") + onList("order#0") + onList("shop#0") // each level says what it left
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act{name: "charge", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
+	})
+	advice := regexp.MustCompile(` \(this error wraps no failed call, [^)]*\)`) // where a reset starts, which the library adds
+	refunds := map[string]struct {
+		isMade bool
+		err    error
+		says   string // behind the error of the child
+	}{
+		"nobody gave it back":      {false, nil, open},
+		"the refund was refused":   {true, workflow.Permanent(errors.New("the bank is closed")), open},
+		"the refund is done":       {true, nil, nothingLeft},
+		"the refund got no answer": {true, errors.New("no reply"), open},
+	}
+	wraps := map[string]func(err error) error{
+		"as it is":         func(err error) error { return err },
+		"wrapped":          func(err error) error { return fmt.Errorf("the order: %w", err) },
+		"joined":           func(err error) error { return errors.Join(errors.New("sorry"), err) },
+		"its text alone":   func(err error) error { return fmt.Errorf("we gave up (%v)", err) },
+		"a part of it":     func(err error) error { _, text, _ := strings.Cut(err.Error(), "; "); return errors.New(text) },
+		"marked as a no":   func(err error) error { return workflow.Permanent(err) },
+		"without the list": func(err error) error { return errors.New("we gave up") },
+	}
+	for refund, c := range refunds {
+		for wrap, as := range wraps {
+			t.Run(refund+", "+wrap, func(t *testing.T) {
+				ctx, store := context.Background(), newStore()
+				order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+					_, err := workflow.Call(ctx, "parcel", parcel, in)
+					if sent, _ := workflow.LastCall(ctx); c.isMade {
+						_, _ = workflow.Do(workflow.Compensating(ctx, sent), "refund", act{name: "refund", keyed: true, fail: func(string) error { return c.err }}, in)
+					}
+					return "", as(err)
+				})
+				// Two runs above it give nothing back, and hand the error on.
+				shop := workflow.Define("shop", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "order", order, in) })
+				mall := workflow.Define("mall", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "shop", shop, in) })
+				_, failed := workflow.RunInline(ctx, mall, "10", workflow.Store(store), workflow.RunIDOf("m"))
+				if failed == nil {
+					t.Fatal("setting: the mall did not fail")
+				}
+				msg := failed.Error()
+				if wrap == "without the list" {
+					if strings.Contains(msg, list) || strings.Contains(msg, nothingLeft) {
+						t.Errorf("the error tells of a list that it does not quote: %s", msg)
+					}
+					return
+				}
+				if !strings.Contains(msg, list+"charge#0"+whatHolds) {
+					t.Fatalf("setting: the error does not quote the list of the child: %s", msg)
+				}
+				_, last, _ := strings.Cut(msg, list+"charge#0"+whatHolds)
+				if last = advice.ReplaceAllString(strings.TrimPrefix(last, ")"), ""); last != c.says {
+					t.Errorf("behind the list of the child the error says %q, want %q: %s", last, c.says, msg)
+				}
+				if workflow.IsPermanent(failed) {
+					t.Errorf("the error is a plain no: %s", msg)
+				}
+			})
+		}
+	}
+}
+
+// The run above the order gives back the whole order. Each level says what it knows at its end.
+func TestEachLevelSaysWhatItGaveBack(t *testing.T) {
+	ctx, store := context.Background(), newStore()
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "charge", act{name: "charge", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("sold out"))
+	})
+	shop := workflow.Define("shop", func(ctx workflow.Ctx, in string) (string, error) { return workflow.Call(ctx, "order", order, in) })
+	mall := workflow.Define("mall", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "shop", shop, in)
+		sent, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, sent), "refund", act{name: "refund", keyed: true}, in); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Do(ctx, "mail", act{name: "mail", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", err
+	})
+	_, failed := workflow.RunInline(ctx, mall, "10", workflow.Store(store), workflow.RunIDOf("m"))
+	want := "sold out" + onList("charge#0") + onList("order#0") + onList("mail#0")
+	if failed == nil || !strings.HasSuffix(failed.Error(), want) {
+		t.Errorf("the mall ended with %v, want %q at the end", failed, want)
+	}
+	v, err := store.View(ctx, journal.RunID("m"))
+	if err != nil || v.Err == nil || !strings.HasSuffix(v.Err.Msg, want) {
+		t.Errorf("the saved error is %+v, %v, want %q at the end", v.Err, err, want)
+	}
+}
+
+// A refund gives back what a child left, but for one thing: the child's own refund of that got no
+// answer. The child's list names both, and that of the order names the one alone.
+func TestARefundOfAllButOneThingIsSaid(t *testing.T) {
+	ctx, store := context.Background(), newStore()
+	parcel := workflow.Define("parcel", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "hold", act{name: "hold", keyed: true}, in); err != nil {
+			return "", err
+		}
+		hold, _ := workflow.LastCall(ctx)
+		noReply := func(string) error { return errors.New("no reply") }
+		_, _ = workflow.Do(workflow.Compensating(ctx, hold), "release", act{name: "release", keyed: true, fail: noReply}, in)
+		if _, err := workflow.Do(ctx, "charge", act{name: "charge", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", workflow.Permanent(errors.New("no courier goes there"))
+	})
+	order := workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		_, err := workflow.Call(ctx, "parcel", parcel, in)
+		sent, _ := workflow.LastCall(ctx)
+		if _, err := workflow.Do(workflow.Compensating(ctx, sent), "refund", act{name: "refund", keyed: true}, in); err != nil {
+			return "", err
+		}
+		return "", err
+	})
+	_, failed := workflow.RunInline(ctx, order, "10", workflow.Store(store), workflow.RunIDOf("o"))
+	if failed == nil || !strings.Contains(failed.Error(), "charge#0") {
+		t.Fatalf("setting: the error quotes no list with the charge: %v", failed)
+	}
+	want := onList("parcel#0/hold#0")
+	if !strings.HasSuffix(failed.Error(), want) {
+		t.Errorf("the order ended with %v, want %q at the end", failed, want)
+	}
+}

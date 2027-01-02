@@ -1,0 +1,213 @@
+package backendtest
+
+import (
+	"context"
+	"reflect"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/engine"
+	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/engine/history"
+	"github.com/ubgo/workflow/journal"
+)
+
+var settleCases = []testCase{
+	{"settle/keeps-every-field", settleKeepsFields},
+	{"settle/waits-until-its-time", settleDue},
+	{"settle/give-back-with-a-delay", settleGiveBack},
+	{"settle/retry-waits-for-its-time", settleRetry},
+	{"settle/done-wins-over-a-cancel-request", settleDoneWins},
+	{"settle/commit-time", settleCommitTime},
+	{"settle/a-snooze-ends-at-the-timeout", snoozeEndsAtTheTimeout},
+}
+
+// settleKeepsFields: the row holds every field each settlement gave it.
+func settleKeepsFields(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	due := f.now().Add(time.Hour).Truncate(time.Microsecond)
+	settled := func(s journal.Settlement) backend.RunRow {
+		id := f.createRun("sk")
+		f.settle(f.claimOne("sk", id), s)
+		return f.get(id)
+	}
+	r := settled(journal.Settlement{Status: journal.RunDone, Output: []byte(`{"n":1}`), Codec: "json", Progress: []byte(`"all"`), ProgressCodec: "x"})
+	f.check("a done run", r, fact{"status", r.Status == journal.RunDone}, fact{"output", string(r.Output) == `{"n":1}` && r.OutputCodec == "json"},
+		fact{"progress", string(r.Progress) == `"all"` && r.ProgressCodec == "x"}, fact{"end", !r.Ended.IsZero()}, fact{"error", r.Err == nil})
+	why := journal.SavedError{Msg: "no", Code: "declined", Call: "charge#0", Type: []byte(`{"n":2}`)}
+	r = settled(journal.Settlement{Status: journal.RunFailed, Err: &why})
+	f.check("a failed run", r, fact{"status", r.Status == journal.RunFailed}, fact{"error", r.Err != nil && reflect.DeepEqual(*r.Err, why)},
+		fact{"end", r.Ended.IsZero()})
+	r = settled(journal.Settlement{Status: journal.RunChanged, Err: &journal.SavedError{Msg: "charge#0 is gone", Code: "changed"}})
+	f.check("a changed run", r, fact{"status", r.Status == journal.RunChanged}, fact{"error", r.Err != nil && r.Err.Msg == "charge#0 is gone"},
+		fact{"ChangedBy", r.ChangedBy == ""})
+	r = settled(journal.Settlement{Status: journal.RunWaiting, DueAt: due, Progress: []byte(`"half"`), ProgressCodec: "x",
+		Waits: []journal.Waiting{{Kind: journal.KindSleep, Key: "nap#0", Until: due}}})
+	f.check("a waiting run", r, fact{"status", r.Status == journal.RunWaiting}, fact{"due time", r.DueAt.Equal(due)},
+		fact{"progress", string(r.Progress) == `"half"` && r.ProgressCodec == "x"},
+		fact{"waits", len(r.Waits) == 1 && r.Waits[0].Key == "nap#0" && r.Waits[0].Until.Equal(due)})
+}
+
+// settleDue: a run that waits until a time is claimed then and not before,
+// also when the time is the deadline of a wait for a signal.
+func settleDue(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	wait := 2 * time.Second
+	id := f.createRun("sd")
+	due := f.now().Add(wait).Truncate(time.Microsecond)
+	f.settle(f.claimOne("sd", id), journal.Settlement{Status: journal.RunWaiting, DueAt: due,
+		Waits: []journal.Waiting{{Kind: journal.KindWait, Key: "ok#0", Signal: "ok", Until: due}}})
+	if cs := f.claim("n1", 10, "sd"); len(cs) != 0 {
+		t.Fatal("claim took a run that waits until a later time")
+	}
+	f.wait(wait)
+	f.claimOne("sd", id)
+}
+
+// settleGiveBack: a run given back with a due time is claimed at that time and
+// not before, and a signal does not make it due sooner. Nobody died, so none of
+// its calls counts a reclaim. One given back with no due time is due at once.
+func settleGiveBack(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	wait := 2 * time.Second
+	id := f.createRun("gd")
+	c := f.claimOne("gd", id)
+	f.noErr("put", f.be.Put(f.ctx, id, c.Lease, rec("charge#0", journal.StatusRunning)))
+	f.settle(c, journal.Settlement{Abandon: true})
+	c = f.claimOne("gd", id)
+	f.settle(c, journal.Settlement{Abandon: true, DueAt: f.now().Add(wait)})
+	early := func(when string) {
+		t.Helper()
+		if cs := f.claim("n1", 10, "gd"); len(cs) != 0 {
+			t.Fatalf("%s: claim took a run given back until a later time", when)
+		}
+	}
+	early("at once")
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`1`)})))
+	early("after a signal")
+	f.wait(wait)
+	f.claimOne("gd", id)
+	for _, r := range f.records(id) {
+		if r.Key == "charge#0" && r.Reclaims != 0 {
+			t.Fatalf("a call of a run given back counts %d reclaims, want 0", r.Reclaims)
+		}
+	}
+}
+
+// settleRetry: a job between tries is due at its next try, and a signal does
+// not make it due sooner.
+func settleRetry(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	wait := 2 * time.Second
+	id := f.createRun("sr")
+	f.settle(f.claimOne("sr", id), journal.Settlement{Status: journal.RunQueued, DueAt: f.now().Add(wait), BodyTries: 1, BodyErr: &journal.SavedError{Msg: "no"}})
+	f.noErr("deliver", errOf(f.be.Deliver(f.ctx, id, journal.Record{ID: "ok", Output: []byte(`1`)})))
+	if cs := f.claim("n1", 10, "sr"); len(cs) != 0 {
+		t.Fatal("claim took a job before its next try is due")
+	}
+	f.wait(wait)
+	f.claimOne("sr", id)
+}
+
+// settleDoneWins: a run that is asked to cancel while its pass finishes is done:
+// the work happened, and the result is kept.
+func settleDoneWins(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	id := f.createRun("dw")
+	c := f.claimOne("dw", id)
+	f.cancel("a running run", id, false, nil)
+	f.done(c)
+	if r := f.get(id); r.Status != journal.RunDone || string(r.Output) != "1" || r.CancelAsked {
+		t.Fatalf("a pass that finished under a cancel request left the run %s with output %s, asked %v; want done with 1", r.Status, r.Output, r.CancelAsked)
+	}
+}
+
+// settleCommitTime: a run ends at the time its settle commits, not at
+// Settlement.Now, which the engine read before. With the earlier time a prune
+// could delete a run that ended after its cut-off.
+func settleCommitTime(t *testing.T, h Harness) {
+	f := newFixture(t, h)
+	f.need(backend.CapQuery)
+	delay := 2 * time.Minute // inside the lease
+	f.lease = 10 * time.Minute
+	id := f.createRun("ct")
+	c := f.claimOne("ct", id)
+	t0 := f.now()
+	f.wait(delay) // the write is slow: the backend clock moves on before it commits
+	f.settle(c, journal.Settlement{Status: journal.RunDone, Output: []byte(`1`), Now: t0})
+	if ended := f.get(id).Ended; ended.Before(t0.Add(delay)) {
+		t.Fatalf("the run ended at %v, the engine reading; want the commit time, at or after %v", ended, t0.Add(delay))
+	}
+	cut := t0.Add(delay / 2)
+	p, err := f.querier().Query(f.ctx, backend.RunQuery{Flow: "ct", EndedBefore: cut})
+	if err != nil || len(p.Runs) != 0 {
+		t.Fatalf("EndedBefore %v matched %d runs (%v), want none: the end committed after it", cut, len(p.Runs), err)
+	}
+}
+
+// snoozeEndsAtTheTimeout runs real flows on an engine: an action snoozes for two
+// days, past the run's own Timeout of a day, or past that of the Call that waits
+// for its run. The run is due at the deadline, not at the end of the snooze, and
+// ends there cancelled; the action never runs again.
+func snoozeEndsAtTheTimeout(t *testing.T, h Harness) {
+	const day = 24 * time.Hour
+	for _, bound := range []string{"run", "job", "call"} {
+		t.Run(bound, func(t *testing.T) {
+			f := newFixture(t, h)
+			var tries atomic.Int32
+			quota := func(context.Context) (int, error) { tries.Add(1); return 0, workflow.Snooze(2 * day) }
+			body := func(c workflow.Ctx, _ string) (int, error) { return workflow.Run(c, "quota", quota) }
+			if bound == "job" {
+				body = func(c workflow.Ctx, _ string) (int, error) { return quota(c) }
+			}
+			var opts []workflow.DefineOption
+			if bound != "call" {
+				opts = append(opts, workflow.Timeout(day))
+			}
+			snoozer := workflow.Define("snoozer", body, opts...)
+			parent := workflow.Define("snooze-parent", func(c workflow.Ctx, in string) (int, error) {
+				return workflow.Call(c, "child", snoozer, in, workflow.Timeout(day))
+			})
+			first, ends := snoozer, workflow.StatusCancelled
+			if bound == "call" {
+				f.need(backend.CapView)                     // the child is found in the parent's history
+				first, ends = parent, workflow.StatusFailed // the Call fails, and the parent with it
+			}
+			ctx, cancel := context.WithTimeout(f.ctx, time.Minute)
+			defer cancel()
+			eng := engine.New(f.be, engine.Clock(f.clk), engine.Logger(nil))
+			w := eng.Worker()
+			f.noErr("register", w.Register(snoozer, parent))
+			ended := make(chan struct{})
+			go func() { defer close(ended); _ = w.Start(ctx) }()
+			defer func() { cancel(); <-ended }()
+			hd, err := first.Start(ctx, eng, "x")
+			f.noErr("start", err)
+			f.noErr("idle", eng.Idle(ctx))
+			child := hd.Ref()
+			if bound == "call" {
+				v, err := history.Read(ctx, eng.Backend(), hd.Ref())
+				f.noErr("export", err)
+				child = workflow.RunRef{ID: v.Children[0].Run}
+			}
+			parked := journal.RunWaiting
+			if bound == "job" {
+				parked = f.get(child.ID).Status // a job between tries, whatever the store calls it
+			}
+			f.wait(day - time.Second)
+			f.noErr("idle", eng.Idle(ctx))
+			f.wantStatus(child.ID, parked)
+			f.wait(time.Second)
+			f.noErr("idle", eng.Idle(ctx))
+			f.wantStatus(hd.Ref().ID, ends)
+			f.wantStatus(child.ID, workflow.StatusCancelled)
+			f.wait(2 * day)
+			f.noErr("idle", eng.Idle(ctx))
+			if n := tries.Load(); n != 1 {
+				t.Fatalf("the action ran %d times, want once: its snooze ends after the deadline", n)
+			}
+		})
+	}
+}

@@ -1,0 +1,25 @@
+// Wrong result type: echo returns a string, the flow keeps it in an int.
+package main
+
+import (
+	"context"
+
+	workflow "github.com/ubgo/workflow"
+)
+
+type echo struct{}
+
+func (echo) Name() string                                    { return "echo" }
+func (echo) Run(_ context.Context, s string) (string, error) { return s, nil }
+
+type Decision struct{ Approved bool }
+
+var approval = workflow.NewSignal[Decision]("approval")
+
+var flow = workflow.Define("f", func(ctx workflow.Ctx, in string) (int, error) {
+	var n int
+	n, err := workflow.Do(ctx, "echo", echo{}, in)
+	return n, err
+})
+
+func main() { _, _ = flow, context.Background }

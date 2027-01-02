@@ -1,0 +1,658 @@
+{
+  "schema": 1,
+  "run": "Run",
+  "flow": "Flow",
+  "key": "Key",
+  "label": "Label",
+  "labels": {
+    "Labels": "Labels"
+  },
+  "dry": true,
+  "startInput": "U3RhcnRJbnB1dA==",
+  "startFP": "StartFP",
+  "startWriter": "StartWriter",
+  "startCodec": "StartCodec",
+  "inputCodec": "InputCodec",
+  "outputCodec": "OutputCodec",
+  "outputWriter": "OutputWriter",
+  "input": "SW5wdXQ=",
+  "writer": "Writer",
+  "keyHash": "KeyHash",
+  "firstInstance": "FirstInstance",
+  "instance": "Instance",
+  "generation": 335276,
+  "attempt": 425211,
+  "attempts": [
+    {
+      "n": 791707,
+      "from": "From",
+      "status": "Status",
+      "ended": "1970-01-05T07:50:36Z"
+    }
+  ],
+  "lookAgain": "1970-01-11T12:58:03Z",
+  "pin": 722068,
+  "version": 659488,
+  "prevPin": 846656,
+  "status": "Status",
+  "token": 958400,
+  "operator": true,
+  "cancelAsked": true,
+  "wake": true,
+  "dueAt": "1970-01-07T18:26:25Z",
+  "waits": [
+    {
+      "kind": "Kind",
+      "key": "Key",
+      "signal": "Signal",
+      "child": "Child",
+      "until": "1970-01-01T07:21:44Z",
+      "try": 750099,
+      "tries": 10187
+    }
+  ],
+  "changedBy": "ChangedBy",
+  "changedAt": "1970-01-06T08:17:45Z",
+  "output": "T3V0cHV0",
+  "err": {
+    "msg": "Msg",
+    "code": "Code",
+    "type": "VHlwZQ==",
+    "call": "Call",
+    "end": {
+      "Index": 202886,
+      "Ref": {
+        "flow": "Flow",
+        "id": "ID",
+        "key": "Key"
+      },
+      "Status": "Status",
+      "Out": "T3V0",
+      "Err": "Err",
+      "Code": "Code",
+      "Type": "VHlwZQ==",
+      "Call": "Call",
+      "Definite": true,
+      "NoEffect": true,
+      "RunKey": "RunKey",
+      "Labels": {
+        "Labels": "Labels"
+      },
+      "Codec": "Codec",
+      "Writer": "Writer"
+    },
+    "try": 750099,
+    "at": "1970-01-01T20:31:27Z"
+  },
+  "anchor": "Anchor",
+  "progress": "UHJvZ3Jlc3M=",
+  "created": "1970-01-07T16:16:37Z",
+  "ended": "1970-01-05T07:50:36Z",
+  "timeoutFrom": "1970-01-02T05:38:08Z",
+  "bodyTries": 89105,
+  "bodySnoozes": 203784,
+  "bodyReclaims": 939103,
+  "bodyDefinite": true,
+  "bodyStarted": "1970-01-08T21:50:13Z",
+  "bodyNew": true,
+  "bodyKeyed": true,
+  "bodyUnsure": true,
+  "bodyCut": true,
+  "refused": true,
+  "bodyErrs": [
+    {
+      "msg": "Msg",
+      "code": "Code",
+      "type": "VHlwZQ==",
+      "call": "Call",
+      "end": {
+        "Index": 202886,
+        "Ref": {
+          "flow": "Flow",
+          "id": "ID",
+          "key": "Key"
+        },
+        "Status": "Status",
+        "Out": "T3V0",
+        "Err": "Err",
+        "Code": "Code",
+        "Type": "VHlwZQ==",
+        "Call": "Call",
+        "Definite": true,
+        "NoEffect": true,
+        "RunKey": "RunKey",
+        "Labels": {
+          "Labels": "Labels"
+        },
+        "Codec": "Codec",
+        "Writer": "Writer"
+      },
+      "try": 750099,
+      "at": "1970-01-01T20:31:27Z"
+    }
+  ],
+  "lastPass": "1970-01-02T16:31:57Z",
+  "accepted": {
+    "Accepted": "Accepted"
+  },
+  "declines": {
+    "Declines": 799044
+  },
+  "keepDone": true,
+  "dropSignals": true,
+  "needsKey": [
+    "NeedsKey"
+  ],
+  "held": true,
+  "seq": 616756,
+  "rev": 875112,
+  "signalCount": {
+    "SignalCount": 131741
+  },
+  "delivered": {
+    "Delivered": true
+  },
+  "groups": {
+    "Groups": {
+      "size": 513173,
+      "each": true,
+      "counts": true,
+      "ends": {
+        "346717": {
+          "Index": 202886,
+          "Ref": {
+            "flow": "Flow",
+            "id": "ID",
+            "key": "Key"
+          },
+          "Status": "Status",
+          "Out": "T3V0",
+          "Err": "Err",
+          "Code": "Code",
+          "Type": "VHlwZQ==",
+          "Call": "Call",
+          "Definite": true,
+          "NoEffect": true,
+          "RunKey": "RunKey",
+          "Labels": {
+            "Labels": "Labels"
+          },
+          "Codec": "Codec",
+          "Writer": "Writer"
+        }
+      },
+      "from": {
+        "55503": "From"
+      },
+      "changed": {
+        "Changed": "Changed"
+      },
+      "sealed": true,
+      "unmade": 140023,
+      "apart": "Apart"
+    }
+  },
+  "children": [
+    {
+      "run": "Run",
+      "record": "Record",
+      "identity": "Identity",
+      "detached": true
+    }
+  ],
+  "parent": {
+    "run": "Run",
+    "address": "Address",
+    "identity": "Identity",
+    "index": 202886,
+    "size": 513173,
+    "each": true,
+    "counts": true,
+    "detached": true,
+    "undoing": true
+  },
+  "askedBy": [
+    "AskedBy"
+  ],
+  "calls": {
+    "Calls": {
+      "rev": 875112,
+      "record": {
+        "key": "Key",
+        "id": "ID",
+        "kind": "Kind",
+        "action": "Action",
+        "status": "Status",
+        "attempt": 425211,
+        "request": "Request",
+        "child": "Child",
+        "definite": true,
+        "unsure": true,
+        "readOnly": true,
+        "keyed": true,
+        "noEffect": true,
+        "detached": true,
+        "compensates": "Compensates",
+        "reclaims": 27982,
+        "codec": "Codec",
+        "outCodec": "OutCodec",
+        "fp": "InputFP",
+        "canon": "Q2Fub24=",
+        "out": "T3V0cHV0",
+        "err": {
+          "msg": "Msg",
+          "code": "Code",
+          "type": "VHlwZQ==",
+          "call": "Call",
+          "end": {
+            "Index": 202886,
+            "Ref": {
+              "flow": "Flow",
+              "id": "ID",
+              "key": "Key"
+            },
+            "Status": "Status",
+            "Out": "T3V0",
+            "Err": "Err",
+            "Code": "Code",
+            "Type": "VHlwZQ==",
+            "Call": "Call",
+            "Definite": true,
+            "NoEffect": true,
+            "RunKey": "RunKey",
+            "Labels": {
+              "Labels": "Labels"
+            },
+            "Codec": "Codec",
+            "Writer": "Writer"
+          },
+          "try": 750099,
+          "at": "1970-01-01T20:31:27Z"
+        },
+        "tries": 10187,
+        "tryErrs": [
+          {
+            "msg": "Msg",
+            "code": "Code",
+            "type": "VHlwZQ==",
+            "call": "Call",
+            "end": {
+              "Index": 202886,
+              "Ref": {
+                "flow": "Flow",
+                "id": "ID",
+                "key": "Key"
+              },
+              "Status": "Status",
+              "Out": "T3V0",
+              "Err": "Err",
+              "Code": "Code",
+              "Type": "VHlwZQ==",
+              "Call": "Call",
+              "Definite": true,
+              "NoEffect": true,
+              "RunKey": "RunKey",
+              "Labels": {
+                "Labels": "Labels"
+              },
+              "Codec": "Codec",
+              "Writer": "Writer"
+            },
+            "try": 750099,
+            "at": "1970-01-01T20:31:27Z"
+          }
+        ],
+        "snoozes": 667350,
+        "wake": "1970-01-06T01:03:54Z",
+        "reached": "1970-01-06T18:43:47Z",
+        "took": "Took",
+        "delivery": "DeliveryID",
+        "writer": "Writer",
+        "offered": true,
+        "at": "1970-01-01T20:31:27Z",
+        "seq": 616756,
+        "started": "1970-01-06T07:54:47Z",
+        "ended": "1970-01-05T07:50:36Z"
+      },
+      "input": "SW5wdXQ="
+    }
+  },
+  "signals": [
+    {
+      "rev": 875112,
+      "record": {
+        "key": "Key",
+        "id": "ID",
+        "kind": "Kind",
+        "action": "Action",
+        "status": "Status",
+        "attempt": 425211,
+        "request": "Request",
+        "child": "Child",
+        "definite": true,
+        "unsure": true,
+        "readOnly": true,
+        "keyed": true,
+        "noEffect": true,
+        "detached": true,
+        "compensates": "Compensates",
+        "reclaims": 27982,
+        "codec": "Codec",
+        "outCodec": "OutCodec",
+        "fp": "InputFP",
+        "canon": "Q2Fub24=",
+        "out": "T3V0cHV0",
+        "err": {
+          "msg": "Msg",
+          "code": "Code",
+          "type": "VHlwZQ==",
+          "call": "Call",
+          "end": {
+            "Index": 202886,
+            "Ref": {
+              "flow": "Flow",
+              "id": "ID",
+              "key": "Key"
+            },
+            "Status": "Status",
+            "Out": "T3V0",
+            "Err": "Err",
+            "Code": "Code",
+            "Type": "VHlwZQ==",
+            "Call": "Call",
+            "Definite": true,
+            "NoEffect": true,
+            "RunKey": "RunKey",
+            "Labels": {
+              "Labels": "Labels"
+            },
+            "Codec": "Codec",
+            "Writer": "Writer"
+          },
+          "try": 750099,
+          "at": "1970-01-01T20:31:27Z"
+        },
+        "tries": 10187,
+        "tryErrs": [
+          {
+            "msg": "Msg",
+            "code": "Code",
+            "type": "VHlwZQ==",
+            "call": "Call",
+            "end": {
+              "Index": 202886,
+              "Ref": {
+                "flow": "Flow",
+                "id": "ID",
+                "key": "Key"
+              },
+              "Status": "Status",
+              "Out": "T3V0",
+              "Err": "Err",
+              "Code": "Code",
+              "Type": "VHlwZQ==",
+              "Call": "Call",
+              "Definite": true,
+              "NoEffect": true,
+              "RunKey": "RunKey",
+              "Labels": {
+                "Labels": "Labels"
+              },
+              "Codec": "Codec",
+              "Writer": "Writer"
+            },
+            "try": 750099,
+            "at": "1970-01-01T20:31:27Z"
+          }
+        ],
+        "snoozes": 667350,
+        "wake": "1970-01-06T01:03:54Z",
+        "reached": "1970-01-06T18:43:47Z",
+        "took": "Took",
+        "delivery": "DeliveryID",
+        "writer": "Writer",
+        "offered": true,
+        "at": "1970-01-01T20:31:27Z",
+        "seq": 616756,
+        "started": "1970-01-06T07:54:47Z",
+        "ended": "1970-01-05T07:50:36Z"
+      },
+      "input": "SW5wdXQ="
+    }
+  ],
+  "past": [
+    {
+      "instance": "Instance",
+      "generation": 335276,
+      "attempt": 425211,
+      "records": [
+        {
+          "rev": 875112,
+          "record": {
+            "key": "Key",
+            "id": "ID",
+            "kind": "Kind",
+            "action": "Action",
+            "status": "Status",
+            "attempt": 425211,
+            "request": "Request",
+            "child": "Child",
+            "definite": true,
+            "unsure": true,
+            "readOnly": true,
+            "keyed": true,
+            "noEffect": true,
+            "detached": true,
+            "compensates": "Compensates",
+            "reclaims": 27982,
+            "codec": "Codec",
+            "outCodec": "OutCodec",
+            "fp": "InputFP",
+            "canon": "Q2Fub24=",
+            "out": "T3V0cHV0",
+            "err": {
+              "msg": "Msg",
+              "code": "Code",
+              "type": "VHlwZQ==",
+              "call": "Call",
+              "end": {
+                "Index": 202886,
+                "Ref": {
+                  "flow": "Flow",
+                  "id": "ID",
+                  "key": "Key"
+                },
+                "Status": "Status",
+                "Out": "T3V0",
+                "Err": "Err",
+                "Code": "Code",
+                "Type": "VHlwZQ==",
+                "Call": "Call",
+                "Definite": true,
+                "NoEffect": true,
+                "RunKey": "RunKey",
+                "Labels": {
+                  "Labels": "Labels"
+                },
+                "Codec": "Codec",
+                "Writer": "Writer"
+              },
+              "try": 750099,
+              "at": "1970-01-01T20:31:27Z"
+            },
+            "tries": 10187,
+            "tryErrs": [
+              {
+                "msg": "Msg",
+                "code": "Code",
+                "type": "VHlwZQ==",
+                "call": "Call",
+                "end": {
+                  "Index": 202886,
+                  "Ref": {
+                    "flow": "Flow",
+                    "id": "ID",
+                    "key": "Key"
+                  },
+                  "Status": "Status",
+                  "Out": "T3V0",
+                  "Err": "Err",
+                  "Code": "Code",
+                  "Type": "VHlwZQ==",
+                  "Call": "Call",
+                  "Definite": true,
+                  "NoEffect": true,
+                  "RunKey": "RunKey",
+                  "Labels": {
+                    "Labels": "Labels"
+                  },
+                  "Codec": "Codec",
+                  "Writer": "Writer"
+                },
+                "try": 750099,
+                "at": "1970-01-01T20:31:27Z"
+              }
+            ],
+            "snoozes": 667350,
+            "wake": "1970-01-06T01:03:54Z",
+            "reached": "1970-01-06T18:43:47Z",
+            "took": "Took",
+            "delivery": "DeliveryID",
+            "writer": "Writer",
+            "offered": true,
+            "at": "1970-01-01T20:31:27Z",
+            "seq": 616756,
+            "started": "1970-01-06T07:54:47Z",
+            "ended": "1970-01-05T07:50:36Z"
+          },
+          "input": "SW5wdXQ="
+        }
+      ],
+      "children": [
+        {
+          "run": "Run",
+          "record": "Record",
+          "identity": "Identity",
+          "detached": true
+        }
+      ],
+      "offerable": true,
+      "bodyKey": "BodyKey",
+      "bodyEnd": "BodyEnd",
+      "bodyKeyed": true,
+      "called": true,
+      "ended": "1970-01-05T07:50:36Z",
+      "declines": {
+        "Declines": 799044
+      },
+      "delivered": [
+        "Delivered"
+      ],
+      "pruned": {
+        "stood": true,
+        "children": 194861,
+        "took": true,
+        "gaveBack": true
+      }
+    }
+  ],
+  "page": [
+    {
+      "key": "Key",
+      "id": "ID",
+      "kind": "Kind",
+      "action": "Action",
+      "status": "Status",
+      "attempt": 425211,
+      "request": "Request",
+      "child": "Child",
+      "definite": true,
+      "unsure": true,
+      "readOnly": true,
+      "keyed": true,
+      "noEffect": true,
+      "detached": true,
+      "compensates": "Compensates",
+      "reclaims": 27982,
+      "codec": "Codec",
+      "outCodec": "OutCodec",
+      "fp": "InputFP",
+      "canon": "Q2Fub24=",
+      "out": "T3V0cHV0",
+      "err": {
+        "msg": "Msg",
+        "code": "Code",
+        "type": "VHlwZQ==",
+        "call": "Call",
+        "end": {
+          "Index": 202886,
+          "Ref": {
+            "flow": "Flow",
+            "id": "ID",
+            "key": "Key"
+          },
+          "Status": "Status",
+          "Out": "T3V0",
+          "Err": "Err",
+          "Code": "Code",
+          "Type": "VHlwZQ==",
+          "Call": "Call",
+          "Definite": true,
+          "NoEffect": true,
+          "RunKey": "RunKey",
+          "Labels": {
+            "Labels": "Labels"
+          },
+          "Codec": "Codec",
+          "Writer": "Writer"
+        },
+        "try": 750099,
+        "at": "1970-01-01T20:31:27Z"
+      },
+      "tries": 10187,
+      "tryErrs": [
+        {
+          "msg": "Msg",
+          "code": "Code",
+          "type": "VHlwZQ==",
+          "call": "Call",
+          "end": {
+            "Index": 202886,
+            "Ref": {
+              "flow": "Flow",
+              "id": "ID",
+              "key": "Key"
+            },
+            "Status": "Status",
+            "Out": "T3V0",
+            "Err": "Err",
+            "Code": "Code",
+            "Type": "VHlwZQ==",
+            "Call": "Call",
+            "Definite": true,
+            "NoEffect": true,
+            "RunKey": "RunKey",
+            "Labels": {
+              "Labels": "Labels"
+            },
+            "Codec": "Codec",
+            "Writer": "Writer"
+          },
+          "try": 750099,
+          "at": "1970-01-01T20:31:27Z"
+        }
+      ],
+      "snoozes": 667350,
+      "wake": "1970-01-06T01:03:54Z",
+      "reached": "1970-01-06T18:43:47Z",
+      "took": "Took",
+      "delivery": "DeliveryID",
+      "writer": "Writer",
+      "offered": true,
+      "at": "1970-01-01T20:31:27Z",
+      "seq": 616756,
+      "started": "1970-01-06T07:54:47Z",
+      "ended": "1970-01-05T07:50:36Z"
+    }
+  ]
+}

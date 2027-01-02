@@ -1,0 +1,4 @@
+github.com/ubgo/sqlb v0.1.20 h1:G25KqGedzu38FnkR/trcKq7XlYTuvOc0ZP3DcJt4wi4=
+github.com/ubgo/sqlb v0.1.20/go.mod h1:OD0l9pgY+j8GjpFMHcN364SKaFnNXIuZk3FAzJHG71U=
+github.com/ubgo/sqlb/contrib/migrate v0.1.39 h1:o6aT7yT3Vkk9JbF+7yRzZX5sdNREo38JUmZRmFoVhSg=
+github.com/ubgo/sqlb/contrib/migrate v0.1.39/go.mod h1:6gFGXm2a/4zmYWVrVJYzRyhWIwAjnsaUTENJv93txuY=
