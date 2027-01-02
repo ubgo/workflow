@@ -17,18 +17,18 @@ import (
 // name. SQLite has no line for its one write lock: an app that found it taken slept, found
 // it taken again, and was refused with "database is locked" in the end.
 //
-// A store's writes here are long ones, with next to no time between two of them, so that
-// luck seldom helps a write that sleeps. Two stores have a gate each, as two programs do.
+// A store's writes here are long ones, with next to no time between two of them, and the app
+// asks while one is at work, so that luck seldom helps a write that sleeps. Two stores have
+// a gate each, as two programs do.
 func TestTheAppWritesBesideABusyStore(t *testing.T) {
-	const writers, writes = 3, 8
-	for _, stores := range []int{1, 2} {
+	const writers, writes = 3, 5
+	for stores, size := range map[int]int{1: 1000, 2: 200} { // and how many runs a write of theirs makes
 		t.Run(fmt.Sprintf("%d stores", stores), func(t *testing.T) {
 			t.Parallel()
 			e := enginetest.SQLite()
 			loc := e.Loc(t)
 			ctx, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 			var wg sync.WaitGroup
-			saved := make(chan struct{}) // a write of a store, told to an app that listens
 			defer wg.Wait()
 			defer stop()
 			for range stores {
@@ -36,17 +36,13 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 				for range writers {
 					wg.Go(func() {
 						for ctx.Err() == nil {
-							runs := make([]backend.NewRun, 200)
+							runs := make([]backend.NewRun, size)
 							for i := range runs {
 								runs[i] = planRun()
 							}
 							if _, err := be.Create(ctx, runs...); err != nil && ctx.Err() == nil {
 								t.Errorf("a write of the store: %v", err)
 								return
-							}
-							select {
-							case saved <- struct{}{}:
-							default:
 							}
 						}
 					})
@@ -57,16 +53,17 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer app.Close()
+			look, err := sql.Open("sqlite", loc+"?_pragma=busy_timeout(0)")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer look.Close()
 			var longest time.Duration
 			for i := range writes {
-				// Not in the rest that the write before met: the stores are at work again.
-				for range 3 {
-					select {
-					case <-saved:
-					case <-ctx.Done():
-						t.Fatal("the stores write no more")
-					}
-				}
+				until(t, ctx, "a write of the stores that is at work", func() bool {
+					_, err := look.ExecContext(ctx, "BEGIN IMMEDIATE; ROLLBACK")
+					return err != nil // busy: a store has the lock
+				})
 				q := "INSERT INTO orders DEFAULT VALUES"
 				if i == 0 {
 					q = "CREATE TABLE orders (id INTEGER PRIMARY KEY)"
