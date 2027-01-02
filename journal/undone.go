@@ -96,19 +96,27 @@ func (v View) undoBeganFor(r Record, s Stretch) bool {
 	if r.Kind != KindSpawn {
 		return v.undoBegan(r.Request, s.SentKey(r), s.Attempt)
 	}
-	return slices.ContainsFunc(s.Children, func(l ChildLink) bool {
-		return l.Record == r.Key && v.undoBegan(l.Identity, WithDecline(l.Identity, s.Declines[l.Identity]), s.Attempt)
-	})
+	return slices.ContainsFunc(s.Children, func(l ChildLink) bool { return l.Record == r.Key && v.UndoBeganIn(l, s) })
+}
+
+// UndoBeganIn reports whether an undo that was to give back something of this child, or of a run
+// below it, began: link l of stretch s. An undo of a child that NextKey replaced is not one of
+// the child that took its place.
+func (v View) UndoBeganIn(l ChildLink, s Stretch) bool {
+	return v.undoBegan(l.Identity, WithDecline(l.Identity, s.Declines[l.Identity]), s.Attempt)
 }
 
 // UndoBeganOver reports whether an undo that was to give back something of this generation
 // began, of which a prune left only a line. An undo marks the calls that it can read, and each
 // identity begins with the instance of its generation: so one that began after the prune does
-// not count, since it gave nothing of it back.
+// not count, since it gave nothing of it back. A mark with the key of a call alone, which has no
+// instance, may be of any generation, so it counts.
 func (v View) UndoBeganOver(line Stretch) bool {
 	instance := instanceOf(line.Instance, line.Pruned)
 	names := func(m *UndoMark) bool {
-		return m != nil && (instance == "" || slices.ContainsFunc(m.Calls, func(c UndoneCall) bool { return strings.HasPrefix(c.Identity, instance+"/") }))
+		return m != nil && (instance == "" || slices.ContainsFunc(m.Calls, func(c UndoneCall) bool {
+			return strings.HasPrefix(c.Identity, instance+"/") || !strings.Contains(c.Identity, "/")
+		}))
 	}
 	return names(v.Undone) || slices.ContainsFunc(v.Attempts, func(a AttemptEnd) bool { return a.N >= line.Attempt && names(a.Undone) })
 }

@@ -69,20 +69,37 @@ func TestEveryRefusalSaysWhatCameOfAnUndoThatBegan(t *testing.T) {
 }
 
 // The run of a child is gone, and nobody can say what it did. An undo that gave back something of
-// it is named, and one that passed it over is not.
+// it is named, and one that passed it over is not, nor one of the child that it took the place of.
 func TestTheRefusalOverAGoneChildTellsOfAnUndo(t *testing.T) {
-	for identity, says := range map[string]bool{"": false, "order/pay": true, "order/other": false} {
-		order, pay := ended("order"), ended("pay")
-		calls(&order, "pay", &pay, 1)
-		if identity != "" {
-			order.Undone = &journal.UndoMark{Whole: true, Calls: []journal.UndoneCall{{Identity: identity}}}
+	const pay = "order/pay"
+	for name, c := range map[string]struct {
+		undone journal.UndoneCall
+		no     int // how often the request had a clear no or a new key before this child
+		says   bool
+	}{
+		"none":                         {},
+		"of this child":                {undone: journal.UndoneCall{Identity: pay, Key: pay}, says: true},
+		"of a child that nobody noted": {undone: journal.UndoneCall{Identity: pay}, no: 1, says: true},
+		"of another call":              {undone: journal.UndoneCall{Identity: "order/other", Key: "order/other"}},
+		"of the child before it":       {undone: journal.UndoneCall{Identity: pay, Key: pay}, no: 1},
+		"of the child with a new key":  {undone: journal.UndoneCall{Identity: pay, Key: journal.WithDecline(pay, 1)}, no: 1, says: true},
+	} {
+		order, child := ended("order"), ended("pay")
+		calls(&order, "pay", &child, 1)
+		order.Attempt = 2
+		order.Attempts = []journal.AttemptEnd{{N: 1, From: "pay#0", Status: journal.RunFailed}}
+		if c.no > 0 {
+			order.Declines = map[string]int{pay: c.no}
+		}
+		if c.undone.Identity != "" {
+			order.Undone = &journal.UndoMark{Whole: true, Calls: []journal.UndoneCall{c.undone}}
 		}
 		_, err := undo.Plan(context.Background(), views{runs: map[journal.RunID]journal.View{"order": order}}, "order", nil)
 		if err == nil || !strings.Contains(err.Error(), "is no longer kept") {
-			t.Fatalf("setting: %v", err)
+			t.Fatalf("setting, %s: %v", name, err)
 		}
-		if got := strings.Contains(err.Error(), "an undo of this run began before"); got != says {
-			t.Errorf("an undo of %q: %v, want it told: %v", identity, err, says)
+		if got := strings.Contains(err.Error(), "an undo of this run began before"); got != c.says {
+			t.Errorf("an undo %s: %v, want it told: %v", name, err, c.says)
 		}
 	}
 }
@@ -191,17 +208,19 @@ func TestStandingsSaysOfAPrunedGenerationThatAnUndoBegan(t *testing.T) {
 
 // Only a run at work is pruned, and only a stopped one is undone, so an undo of the attempt that
 // stands now never saw what was pruned before it. The plan must not say that it may have given
-// that back.
+// that back. Of a mark that has only the key of a call nobody can tell which generation it means.
 func TestAnUndoAfterThePruneGaveNothingOfItBack(t *testing.T) {
-	o := ended("o")
-	o.Instance, o.FirstInstance, o.Generation = "o2", "o", 2
-	o.Past = []journal.Stretch{{Generation: 1, Attempt: 1, Continued: true, Pruned: &journal.PrunedStretch{Stood: true, Instance: "o"}}}
-	o.Undone = &journal.UndoMark{Whole: true, Calls: []journal.UndoneCall{{Identity: "o2/charge", Key: "o2/charge"}}}
-	p, err := undo.Plan(context.Background(), views{runs: map[journal.RunID]journal.View{"o": o}}, "o", nil)
-	if !errors.Is(err, undo.ErrNotCovered) || len(p.NotCovered) != 1 || p.NotCovered[0].Key != "g1" {
-		t.Fatalf("setting: %+v, %v", p, err)
-	}
-	if why := p.NotCovered[0].Why; strings.Contains(why, "may have given back") {
-		t.Errorf("the undo began when generation 1 was pruned already, and the plan says %s", why)
+	for identity, says := range map[string]bool{"o2/charge": false, "o/charge": true, "charge#0": true} {
+		o := ended("o")
+		o.Instance, o.FirstInstance, o.Generation = "o2", "o", 2
+		o.Past = []journal.Stretch{{Generation: 1, Attempt: 1, Continued: true, Pruned: &journal.PrunedStretch{Stood: true, Instance: "o"}}}
+		o.Undone = &journal.UndoMark{Whole: true, Calls: []journal.UndoneCall{{Identity: identity, Key: identity}}}
+		p, err := undo.Plan(context.Background(), views{runs: map[journal.RunID]journal.View{"o": o}}, "o", nil)
+		if !errors.Is(err, undo.ErrNotCovered) || len(p.NotCovered) != 1 || p.NotCovered[0].Key != "g1" {
+			t.Fatalf("setting: %+v, %v", p, err)
+		}
+		if why := p.NotCovered[0].Why; strings.Contains(why, "may have given back") != says {
+			t.Errorf("an undo of %s, want it told: %v; the plan says %s", identity, says, why)
+		}
 	}
 }

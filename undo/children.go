@@ -11,8 +11,9 @@ import (
 // childRun is a run that a Call or Spawn of another run started.
 type childRun struct {
 	link   journal.ChildLink
-	newest int    // index in calls of the newest Call or Spawn that started it, -1 when gone
-	name   string // the name of the newest: "pay#0", "g2/pay#0"
+	first  journal.Stretch // the oldest stretch with a link to it, which knows its key
+	newest int             // index in calls of the newest Call or Spawn that started it, -1 when gone
+	name   string          // the name of the newest: "pay#0", "g2/pay#0"
 }
 
 // planChildren plans each child run a Call or Spawn of this run started, once,
@@ -75,24 +76,24 @@ func (w *runPlanner) childRuns() []*childRun {
 	var out []*childRun
 	byRun := map[journal.RunID]*childRun{}
 	names := namerFor(w.view)
-	add := func(links []journal.ChildLink, instance string, oldAttempt, generation int) {
-		for _, l := range links {
-			at := w.starterOf(l.Record, instance, oldAttempt)
+	add := func(s journal.Stretch, oldAttempt int) {
+		for _, l := range s.Children {
+			at := w.starterOf(l.Record, s.Instance, oldAttempt)
 			c, known := byRun[l.Run]
 			if !known {
-				c = &childRun{}
+				c = &childRun{first: s}
 				byRun[l.Run] = c
 				out = append(out, c)
 			}
 			if !known || at >= 0 && (c.newest < 0 || w.calls[at].Seq > w.calls[c.newest].Seq) {
-				c.link, c.newest, c.name = l, at, names.name(generation, oldAttempt, l.Record)
+				c.link, c.newest, c.name = l, at, names.name(s.Generation, oldAttempt, l.Record)
 			}
 		}
 	}
 	for _, s := range w.view.Past {
-		add(s.Children, s.Instance, max(s.Attempt, 1), s.Generation)
+		add(s, max(s.Attempt, 1))
 	}
-	add(w.view.Children, w.view.Instance, 0, w.view.Generation)
+	add(journal.Stretch{Children: w.view.Children, Instance: w.view.Instance, Attempt: w.view.Attempt, Generation: w.view.Generation, Declines: w.view.Declines}, 0)
 	return out
 }
 
@@ -124,7 +125,7 @@ func (w *runPlanner) planChild(c *childRun) error {
 	}
 	v, err := w.read(run)
 	if errors.Is(err, journal.ErrNotFound) {
-		w.refuse(path, "", w.compensations.of(run, 0, 0, ""), "child run "+string(run)+" is no longer kept", hadUndo(isMarked(w.view, c.link.Identity))+w.byHand())
+		w.refuse(path, "", w.compensations.of(run, 0, 0, ""), "child run "+string(run)+" is no longer kept", hadUndo(w.view.UndoBeganIn(c.link, c.first))+w.byHand())
 		return nil
 	}
 	if err != nil {
