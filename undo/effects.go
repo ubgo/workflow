@@ -328,6 +328,7 @@ func (w *runPlanner) takesReset(r callRecord) bool {
 // resetMarks are the places, in order, of the calls of the current attempt whose being kept or
 // made again may decide whether the run takes a reset: what gives something back or was given
 // back, what has a child or had one, and where the run is itself part of giving back, what has no key.
+// In an undo run every call that is done would be one more, but no plan reads one (checkNoUndo).
 func (w *runPlanner) resetMarks() []int64 {
 	matters := map[string]bool{}
 	for _, r := range w.calls {
@@ -337,6 +338,15 @@ func (w *runPlanner) resetMarks() []int64 {
 		if r.Compensates != "" || r.compensates || r.Kind == journal.KindCall || r.Kind == journal.KindSpawn {
 			matters[r.Key] = true // also when only an older attempt had it there
 		}
+	}
+	note := func(links []journal.ChildLink) { // also of a call that is not kept
+		for _, l := range links {
+			matters[l.Record] = true
+		}
+	}
+	note(w.view.Children)
+	for _, s := range w.view.Past {
+		note(s.Children)
 	}
 	var out []int64
 	for _, r := range w.calls {

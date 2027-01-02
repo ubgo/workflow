@@ -63,6 +63,7 @@ var historyReaders = map[string]string{
 	"journal/plan.go childrenOf":               "links of children, and a line stands for those it lost",
 	"undo/children.go checkGivenBack":          "asks whether children stopped, and those of a line had all ended",
 	"undo/children.go childRuns":               "refuseMissingGenerations refuses a line that had children",
+	"undo/effects.go resetMarks":               "links of children at calls of now, and a line names no call",
 	"undo/plan.go records":                     "refuseMissingGenerations refuses a line that did something",
 	"journal/plan.go hasFamily":                "asks for a way to read children, and those of a line are not read",
 	"journal/plan.go callsByKey":               "what NextKey can name: a call that is gone cannot be named, and that is refused",
