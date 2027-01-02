@@ -113,9 +113,27 @@ func (e *Engine) now(ctx context.Context) (time.Time, error) {
 }
 
 // logf writes one line of the engine's log. A handler that panics loses the line: it
-// must not end a worker, and there is nowhere to say so.
+// must not end a worker, and there is nowhere to say so. A line about a panic ends with
+// where it came from, as "stack".
 func (e *Engine) logf(level slog.Level, msg string, args ...any) {
+	_ = guard("the log handler", func() error { args = withStack(args); return nil }) // an error's own methods may panic
 	_ = guard("the log handler", func() error { e.opt.log.Log(context.Background(), level, msg, args...); return nil })
+}
+
+// withStack is args with the stack of the first panic in it, which reads as its value.
+func withStack(args []any) []any {
+	for i, a := range args {
+		stack := stackOf(a)
+		if len(stack) == 0 {
+			continue
+		}
+		args = append(slices.Clone(args), "stack", string(stack))
+		if r, isOurs := a.(*raised); isOurs {
+			args[i] = r.v
+		}
+		return args
+	}
+	return args
 }
 
 // bodies are the flow bodies a program registered, by flow and version. It has

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"time"
 
@@ -35,9 +36,13 @@ import (
 
 // hookPanic is a panic of host code during a pass.
 type hookPanic struct {
-	what string
-	v    any
+	what  string
+	v     any
+	stack []byte // where it came from, for the log of a host
 }
+
+// Stack is where the host code panicked.
+func (h hookPanic) Stack() []byte { return h.stack }
 
 func (h hookPanic) Error() string {
 	return fmt.Sprintf("workflow: host code panicked in %s: %s", h.what, panicText(h.v))
@@ -52,7 +57,7 @@ func (p *pass) host(what string, fn func() error) (err error) {
 	defer p.crew.enterHost()()
 	defer func() {
 		if v := recover(); v != nil {
-			hp := hookPanic{what, v}
+			hp := hookPanic{what, v, debug.Stack()}
 			p.hooked.CompareAndSwap(nil, &hp)
 			err = hp
 		}

@@ -32,6 +32,27 @@ func (e *Engine) saved(err error) *journal.SavedError {
 	return hostkit.Save(e.opt.codes, err)
 }
 
+// shown is err for the log in its saved form, which quotes no payload, with its stack when
+// it is a panic.
+func (e *Engine) shown(err error) any {
+	msg := e.saved(err).Msg
+	if stack := stackOf(err); stack != nil {
+		return stackedText{msg, stack}
+	}
+	return msg
+}
+
+// stackedText is the text of a panic and where it came from.
+type stackedText struct {
+	text  string
+	stack []byte
+}
+
+func (s stackedText) Error() string { return s.text }
+
+// Stack is where the code panicked.
+func (s stackedText) Stack() []byte { return s.stack }
+
 // noticeCreated sends a notice for each run that a Create made. A run that the
 // key already named was not made and gets none. Version 0 is the flow's current
 // version, as the write read it.
@@ -89,23 +110,16 @@ func (e *Engine) observer() journal.Observer {
 		return nil
 	}
 	return func(o journal.Observed) {
-		var first any
+		var first *raised
 		for _, f := range obs {
-			if v := panicOf(f, o); v != nil && first == nil {
-				first = v
+			if r := caught(func() { f(o) }); r != nil && first == nil {
+				first = r
 			}
 		}
 		if first != nil {
 			panic(first)
 		}
 	}
-}
-
-// panicOf calls an observer apart and returns the value it panicked with, or nil.
-func panicOf(f journal.Observer, o journal.Observed) (v any) {
-	defer func() { v = recover() }()
-	apart(func() { f(o) })
-	return nil
 }
 
 // hooksOf gives a pass the engine's hooks, wrapped by the core's own wrapper

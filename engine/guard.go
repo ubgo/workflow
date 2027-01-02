@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -34,26 +35,48 @@ var errPanicked = errors.New("engine: a call panicked")
 // errExited is what apart raises for a call that ended its goroutine.
 var errExited = errors.New("it ended its goroutine (runtime.Goexit)")
 
+// raised is a panic of code that the engine does not own, with the place it came from:
+// it is raised again on another goroutine, whose stack does not show that.
+type raised struct {
+	v     any
+	stack []byte
+}
+
+// String is the panic's value as text.
+func (r *raised) String() string { return fmt.Sprint(r.v) }
+
+// Stack is where the code panicked.
+func (r *raised) Stack() []byte { return r.stack }
+
 // apart calls fn on a goroutine of its own and waits for it: one that ends its
 // goroutine, as FailNow of a test does, would end a loop of the worker without a
-// word. That is a panic with errExited here, and a panic of fn is raised here.
+// word. That is a panic with errExited here. A panic of fn is raised here as a *raised,
+// which only code of the library may see (apartIn).
 func apart(fn func()) {
-	var v any = errExited
+	if r := caught(fn); r != nil {
+		panic(r)
+	}
+}
+
+// caught is apart that answers the panic, nil when there was none.
+func caught(fn func()) *raised {
+	out := &raised{v: errExited}
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
 		defer func() {
-			if r := recover(); r != nil {
-				v = r
+			r := recover()
+			if inner, isOurs := r.(*raised); isOurs { // the place where it came from first
+				out = inner
+			} else if r != nil {
+				out = &raised{r, debug.Stack()}
 			}
 		}()
 		fn()
-		v = nil
+		out = nil
 	}()
 	<-over
-	if v != nil {
-		panic(v)
-	}
+	return out
 }
 
 // inWorker marks the ctx of a worker: what is called with it, the code of a flow too,
@@ -61,24 +84,50 @@ func apart(fn func()) {
 type inWorker struct{}
 
 // apartIn is apart for a call that may also come from the app, on its own goroutine.
-// That one is the app's to end: there fn is called as it is.
+// That one is the app's to end: there fn is called as it is. Code of the app, such as an
+// interceptor around another one, may recover the panic, so it gets the value itself.
 func apartIn(ctx context.Context, fn func()) {
 	if ctx.Value(inWorker{}) == nil {
 		fn()
 		return
 	}
-	apart(fn)
+	if r := caught(fn); r != nil {
+		panic(r.v)
+	}
 }
 
-// guard runs fn apart and turns a panic into an error wrapping errPanicked.
+// panicError is a panic turned into an error: it matches errPanicked.
+type panicError struct {
+	what string
+	r    *raised
+}
+
+func (p *panicError) Error() string { return fmt.Sprintf("%v: %s: %v", errPanicked, p.what, p.r) }
+func (p *panicError) Unwrap() error { return errPanicked }
+
+// Stack is where the code panicked.
+func (p *panicError) Stack() []byte { return p.r.stack }
+
+// guard runs fn apart and turns a panic into a *panicError.
 func guard(what string, fn func() error) (err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = fmt.Errorf("%w: %s: %v", errPanicked, what, r)
-		}
-	}()
-	apart(func() { err = fn() })
+	if r := caught(func() { err = fn() }); r != nil {
+		return &panicError{what, r}
+	}
 	return err
+}
+
+// stackOf is where the panic came from that v is, or that the error v wraps, and nil when
+// there is none.
+func stackOf(v any) []byte {
+	type stacked interface{ Stack() []byte }
+	if s, ok := v.(stacked); ok {
+		return s.Stack()
+	}
+	var s stacked
+	if err, ok := v.(error); ok && errors.As(err, &s) {
+		return s.Stack()
+	}
+	return nil
 }
 
 // bounded is ctx cut off one lease from now: a backend call that hangs and
