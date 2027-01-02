@@ -394,8 +394,8 @@ func (e *Engine) CancelMatching(ctx context.Context, q backend.RunQuery) (int, e
 // a LimitBy with a key for each, and call SetLimit with that key and backend.MaxRuns(0): a
 // run that has its place already goes on, and with SkipWhenFull a Start is refused and not
 // kept. It stays so until the next SetLimit for the key, such as one with the number it had:
-// see [Engine.SetLimit]. Schedules go on too, and their runs all start at the
-// Unpause: see PauseSchedule. Time limits go on meanwhile: those of waits, the Until of a Retry,
+// see [Engine.SetLimit], also for a key that a [MaxOf] answers, which ends such a hold.
+// Schedules go on too, and their runs all start at the Unpause: see PauseSchedule. Time limits go on meanwhile: those of waits, the Until of a Retry,
 // so that a call whose time passed fails with no other try, and the Timeout of the whole
 // run: a run whose Timeout passed is cancelled after the Unpause, before it does anything
 // more, and a cancelled run cannot be reset. It holds for every process and stays after a

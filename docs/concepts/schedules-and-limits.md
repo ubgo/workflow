@@ -332,6 +332,8 @@ if err := eng.SetLimit(ctx, customer(Bill{Customer: "acme"}), backend.MaxRuns(0)
 }
 ```
 
+**Not for a key that a `MaxOf` answers.** Its next answer replaces the 0 when a run is about to be let in, and the payments go out. There, let `MaxOf` itself answer `backend.MaxRuns(0)` for Acme until the hold is over, such as from a column beside the plan.
+
 To let go, give the number back. `SetLimit` does not remember it:
 
 <!-- snippet: examples/schedules-and-limits/main.go#letgo -->

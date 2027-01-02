@@ -32,6 +32,10 @@ import (
 // look for the failed runs of that key then, and [Engine.Reset] each from its call, which gives
 // it the whole time again. A call with no try yet has lost nothing.
 //
+// Where a [MaxOf] answers for the key, this holds nobody: its next answer replaces the 0 when
+// a run is about to be let in, and the work goes on. Let that MaxOf answer backend.MaxRuns(0)
+// for as long as the hold is to last.
+//
 // To give the key its number back, keep that number yourself, or read it before:
 // Backend().(backend.Limiter).Holding(ctx, key) returns what is set now.
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
