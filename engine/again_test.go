@@ -137,16 +137,16 @@ func TestATickThatFailsIsTriedAgainAfterAGrowingPause(t *testing.T) {
 	})
 }
 
-// The end of a pause wakes the worker: with a poll of an hour, a tick that fails once fires 100 ms later.
+// The end of a pause wakes the worker: with a poll of an hour, a tick that failed fires all the same.
 func TestTheEndOfAPauseNeedsNoWake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &outage{}
 		r, _, stop := beats(t, f)
 		defer stop()
-		for f.count() == 0 {
-			during(time.Second, r.eng.Wake)
-			f.mend()
+		for f.count() == 0 { // the worker looks only when it is woken
+			during(100*time.Millisecond, r.eng.Wake)
 		}
+		f.mend()
 		n := f.count()
 		during(time.Minute, func() {})
 		if f.count() == n {
