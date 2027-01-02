@@ -57,13 +57,14 @@ tasks:
     cmds: ['WFTEST_MEASURE=1 {{.LOCK}} go test -count=1 -v -timeout 60m -p 1 -run "^Test(Measure|FiftyWorkers$)" . ./outbox | grep -vE "^=== "']
 
   test:lives:
-    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once
+    desc: Run the random lives of an order that pays through children over SQL stores, with the race detector, the two models at once, and then the lives that workers play
     dir: sqlstore/enginetest
     cmds:
       - |
         {{.LOCK}} sh -c 'go test -race -timeout 60m -run "^TestOrdersNeverChargeTwice$" . & a=$!
         go test -race -timeout 60m -run "^TestOrdersNeverChargeTwiceOverThreeLevels$" .; b=$?
-        wait $a && exit $b'
+        wait $a; a=$?
+        go test -race -timeout 40m -run "^TestWorkersPlayLivesOnSQL$" . && [ $a = 0 ] && [ $b = 0 ]'
 
   test:words:
     desc: Play the full number of the random lives in memory that hold every word of the library, without the race detector - PART=1/3 is the first of three shares, which have each group once
