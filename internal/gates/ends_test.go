@@ -16,6 +16,7 @@ var endReaders = map[string]string{
 	"journal/prune.go PruneOld":          "the end of a generation, whose pass is over; its children are asked",
 	"journal/prune.go isOld":             "the end of a generation, whose pass is over",
 	"journal/prune.go leaveLines":        "copies it",
+	"journal/undone.go AgesFrom":         "the end of the run itself, for the age that a prune counts",
 	"journal/reset.go moveFrom":          "writes it",
 	"journal/runstate.go close":          "writes it",
 	"journal/seen.go markOf":             "another end is another mark",
