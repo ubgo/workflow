@@ -150,7 +150,11 @@ func (c *Crew) Repairs(at func(lives.InsidePoint)) lives.RepairHost {
 			h, err := order.Start(c.t.Context(), c.eng, 0)
 			return h.Ref().ID, err
 		},
-		Release: c.release, Die: c.die, Say: c.letter, Job: c.job, Hang: c.canHang(), Lease: c.lease,
+		Release: c.release, Die: c.die, Job: c.job, Empty: c.empty,
+		Say: func(run workflow.RunID, s workflow.Signal[lives.RepairYes], n int) error {
+			return workflow.Send(c.t.Context(), c.eng, workflow.RunRef{ID: run}, s, lives.RepairYes{N: n})
+		},
+		Hang: c.canHang(), Lease: c.lease,
 		Plan: func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error) {
 			return c.eng.PlanReset(c.t.Context(), workflow.RunRef{ID: run}, req)
 		},
@@ -206,6 +210,18 @@ func (c *Crew) reset(run workflow.RunID, from string) error {
 
 func (c *Crew) letter(run workflow.RunID, s workflow.Signal[int], n int) error {
 	return workflow.Send(c.t.Context(), c.eng, workflow.RunRef{ID: run}, s, n)
+}
+
+// empty sends null from a program that has the flows, as the page of an operator does.
+func (c *Crew) empty(run workflow.RunID, s workflow.Signal[lives.RepairYes]) error {
+	c.mu.Lock()
+	defs := c.defs
+	c.mu.Unlock()
+	eng := engine.New(c.db, engine.StartOnly(), engine.Logger(nil))
+	if err := eng.Worker().Register(defs...); err != nil {
+		return err
+	}
+	return eng.Deliver(c.t.Context(), workflow.RunRef{ID: run}, workflow.Delivery{Signal: s.Name(), Payload: []byte("null")})
 }
 
 func (c *Crew) prune() error {

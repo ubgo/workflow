@@ -26,9 +26,10 @@ const (
 	repairReset  = "an operator resets the order"
 	repairAnswer = "somebody says yes"
 	repairSlow   = "a call of the store takes long"
+	repairEmpty  = "somebody sends a yes with nothing in it, and it is refused"
 )
 
-var repairActs = []string{repairReset, repairReset, repairReset, repairAnswer, repairSlow, insideDeath}
+var repairActs = []string{repairReset, repairReset, repairReset, repairAnswer, repairEmpty, repairSlow, insideDeath}
 
 const (
 	repairOfFailed  = "a failed order was reset"
@@ -69,7 +70,8 @@ type RepairHost struct {
 	Die     func()
 	Lease   time.Duration        // of a worker
 	Hang    func() time.Duration // nil, or has the calls of the worker hang for so long, and another one works beside it
-	Say     func(run workflow.RunID, s workflow.Signal[int], n int) error
+	Say     func(run workflow.RunID, s workflow.Signal[RepairYes], n int) error
+	Empty   func(run workflow.RunID, s workflow.Signal[RepairYes]) error // sends null to a run whose flow the sender has
 	Plan    func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error)
 	Reset   func(run workflow.RunID, req journal.ResetRequest) error
 	// Job starts a job from an action, over a store that does with the write what reply says.
@@ -137,7 +139,12 @@ type repairLife struct {
 	count   map[string]int
 }
 
-var repairYes = workflow.NewSignal[int]("yes")
+// RepairYes is a yes, with its number. One without a number must never count.
+type RepairYes struct {
+	N int `json:"n" workflow:"required"`
+}
+
+var repairYes = workflow.NewSignal[RepairYes]("yes")
 
 // Repairs is the life that seed names of an order that charges, lets a child ship, waits for a yes, starts a job
 // from an action and sends a mail with a price that is another one each time. Each of them may be refused first, and
@@ -232,7 +239,8 @@ func (m *repairLife) flow() workflow.Flow[int, RepairEnd] {
 		if m.since {
 			opts = append(opts, workflow.SinceReached())
 		}
-		if end.Yes, err = workflow.Wait(ctx, "ok", repairYes, opts...); err != nil {
+		yes, err := workflow.Wait(ctx, "ok", repairYes, opts...)
+		if end.Yes = yes.N; err != nil {
 			return end, err
 		}
 		if end.Job, err = workflow.Do(ctx, "job", repairStart{m}, 0, workflow.Retry(workflow.RetryPolicy{Attempts: 20, Initial: m.unit})); err != nil {
@@ -451,6 +459,8 @@ func (m *repairLife) at(p InsidePoint) {
 			did = m.reset()
 		case repairAnswer:
 			did = m.answer()
+		case repairEmpty:
+			did = m.empty()
 		case repairSlow:
 			_ = m.works(bg, time.Duration(3+4*a.nth%24)*m.unit)
 		}
@@ -472,6 +482,17 @@ func (m *repairLife) answer() bool {
 		m.locked(func() { m.lie("an act fails", "a yes: %v", err) })
 	}
 	return err == nil
+}
+
+// empty is an operator who forgets the number.
+func (m *repairLife) empty() bool {
+	err := m.host.Empty(m.id, repairYes)
+	m.locked(func() {
+		if !errors.Is(err, workflow.ErrDecode) && !errors.Is(err, workflow.ErrRunEnded) {
+			m.lie("a yes with nothing in it is not refused", "%v", err)
+		}
+	})
+	return errors.Is(err, workflow.ErrDecode)
 }
 
 // reset has an operator reset the order from one of its calls.
@@ -583,7 +604,7 @@ func (m *repairLife) holdYes(v journal.View, last int) {
 		}
 	}
 	for attempt := 1; attempt < v.Attempt; attempt++ {
-		took := 0
+		var took RepairYes
 		for _, p := range v.Past {
 			for _, rec := range p.Records {
 				if p.Attempt == attempt && rec.Key == wait && rec.Kind == journal.KindWait && rec.Status == journal.StatusDone {
@@ -597,16 +618,16 @@ func (m *repairLife) holdYes(v journal.View, last int) {
 		if slices.Index(repairCalls, req.From) > slices.Index(repairCalls, wait) {
 			continue // the wait stands
 		}
-		if took != 0 {
-			holds(attempt, took)
+		if took.N != 0 {
+			holds(attempt, took.N)
 		}
 		switch {
-		case req.DropSignals && took != 0:
-			expects, dropped = 0, append(dropped, took)
+		case req.DropSignals && took.N != 0:
+			expects, dropped = 0, append(dropped, took.N)
 		case req.DropSignals && m.since:
 			expects = 0 // the new wait passes over what is there
-		case took != 0:
-			expects = took
+		case took.N != 0:
+			expects = took.N
 		}
 	}
 	holds(v.Attempt, last)
@@ -827,6 +848,9 @@ func (m *repairLife) hold() {
 		}
 		if len(m.done) != v.Attempt-1 {
 			m.lie("an order has another number of attempts than resets", "attempt %d, %d resets", v.Attempt, len(m.done))
+		}
+		if end.Yes == 0 {
+			m.lie("a yes with nothing in it counts", "%+v", end)
 		}
 		m.holdLine(v, end.Parcel)
 		m.holdYes(v, end.Yes)
