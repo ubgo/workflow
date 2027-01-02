@@ -485,3 +485,20 @@ func TestAChangedScheduleNeedsARevision(t *testing.T) {
 		stop()
 	}
 }
+
+// startOnce gives the run that is there, and never one with another input for it.
+func TestStartOnce(t *testing.T) {
+	eng := engine.New(memory.New())
+	order := Order{ID: "45", Buyer: "alice", Euros: 90}
+	first, err := startOnce(t.Context(), eng, order)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := startOnce(t.Context(), eng, order); err != nil || again.Ref() != first.Ref() {
+		t.Errorf("asked again: %v, %v, want %v", again.Ref(), err, first.Ref())
+	}
+	order.Euros = 95
+	if _, err := startOnce(t.Context(), eng, order); !errors.Is(err, workflow.ErrKeyConflict) {
+		t.Errorf("another order under the key: %v, want ErrKeyConflict", err)
+	}
+}

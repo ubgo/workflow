@@ -88,13 +88,18 @@ The same holds when you join two errors with `errors.Join`. `IsPermanent` is tru
 
 An action that asks two providers has to say which answer is missing. Give the error of a lost reply a method that says so, and mark only the no:
 
+<!-- snippet: examples/errors-and-retries/main.go#two -->
 ```go
+// noReply is the error of a provider whose answer never came.
 type noReply struct{ err error }
 
 func (e noReply) Error() string   { return "no reply: " + e.err.Error() }
 func (e noReply) Permanent() bool { return false }
 
-return "", errors.Join(noReply{err}, workflow.Permanent(ErrDeclined))
+// neitherPaid is what an action returns when one provider said nothing and the other one no.
+func neitherPaid(lost error) error {
+	return errors.Join(noReply{lost}, workflow.Permanent(ErrDeclined))
+}
 ```
 
 The whole is then not `IsPermanent`, in whatever order the two stand, and the next try and a reset send the old key again. Without the method the no speaks for both. No other try follows, a reset sends a new key, and the charge that got no reply may be made a second time.

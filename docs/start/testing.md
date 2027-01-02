@@ -315,8 +315,14 @@ The gate does not see what a run did before its last reset. When the run gave mo
 
 [`workflowtest.Requires`](https://pkg.go.dev/github.com/ubgo/workflow/workflowtest#Requires) fails a test when a flow or a schedule needs something your production host does not have, such as a schedule on a host that fires none. Give it what your engine says of itself:
 
+<!-- snippet: examples/testing/main_test.go#requires -->
 ```go
-workflowtest.Requires(t, eng.Features(), Trial, Nightly) // eng is made as in production
+func TestTheHostHasWhatTheTrialNeeds(t *testing.T) {
+	eng := engine.New(memory.New()) // make it as in production
+	trial := (&desk{}).trial()
+	nightly := workflow.Schedule(trial, "nightly", cron.Spec{Expr: "30 2 * * *"}, alice)
+	workflowtest.Requires(t, eng.Features(), trial, nightly)
+}
 ```
 
 ## workflowvet

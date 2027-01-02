@@ -1,6 +1,6 @@
 # ubgo/workflow documentation
 
-ubgo/workflow is one Go library for background jobs, delayed jobs, scheduled jobs and long workflows that stop for days and go on. These are the guides of v0.3. They describe what is built, and every Go block in them is copied from a program in [examples/](../examples/) that runs in the tests.
+ubgo/workflow is one Go library for background jobs, delayed jobs, scheduled jobs and long workflows that stop for days and go on. These are the guides of v0.3. They describe what is built, and every Go block in them is copied from a program in [examples/](../examples/) that runs in the tests, but for one piece of v0.2 code, which says so.
 
 ## Learning path
 

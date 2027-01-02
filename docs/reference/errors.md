@@ -2,9 +2,18 @@
 
 This page lists every error value of the library that you can compare with `errors.Is`, by where you meet it. A name without a package is in the root package `workflow`.
 
+<!-- snippet: examples/workers/again.go#once -->
 ```go
-if errors.Is(err, workflow.ErrExists) {
-	// somebody started this run already: use that one
+// startOnce starts the run of an order, or returns the one that somebody started already.
+func startOnce(ctx context.Context, h workflow.Host, order Order) (workflow.Handle[string], error) {
+	run, err := Fulfil.Start(ctx, h, order, workflow.Key("order-"+order.ID), workflow.KeepKey())
+	switch {
+	case errors.Is(err, workflow.ErrKeyConflict): // it matches ErrExists too: that run has another input
+		return run, err
+	case errors.Is(err, workflow.ErrExists):
+		return run, nil
+	}
+	return run, err
 }
 ```
 

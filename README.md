@@ -147,7 +147,7 @@ Then follow the [Quickstart](docs/start/quickstart.md). It needs no database. Of
 - **[Reference flows](examples/reference)**: an order, a nightly sync, a support ticket, a deploy and more, each one complete and tested.
 - **[API reference](https://pkg.go.dev/github.com/ubgo/workflow)** on pkg.go.dev.
 
-Every Go block in the guides, and on this page, is copied from a program in [examples/](examples) that runs in the tests.
+Every Go block in the guides, and on this page, is copied from a program in [examples/](examples) that runs in the tests. One piece of v0.2 code is not, and says so.
 
 ## Modules
 

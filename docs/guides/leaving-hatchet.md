@@ -55,8 +55,9 @@ Release the app once more on v0.2, with these five changes:
 ## The evening
 
 1. **Close the desk.** The old worker stays up.
-2. **Take your schedules off Hatchet**, those from `Workflow.Cron` too. `WithoutScheduler` does not exist here, and stopping the worker stops nothing. `Schedules` also lists those of other apps on the same Hatchet, and what you remove there does not come back by itself. So go by your own list, and write down what you took:
+2. **Take your schedules off Hatchet**, those from `Workflow.Cron` too. `WithoutScheduler` does not exist here, and stopping the worker stops nothing. `Schedules` also lists those of other apps on the same Hatchet, and what you remove there does not come back by itself. So go by your own list, and write down what you took. This is code for your v0.2 release:
 
+   <!-- no snippet: it is code for v0.2, and the examples are built with v0.3 -->
    ```go
    schedules, err := client.Schedules(ctx) // client is the *hatchet.Client itself
    if err != nil {

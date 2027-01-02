@@ -78,6 +78,20 @@ func (e *LimitError) Error() string { return fmt.Sprintf("only %d cents left on 
 
 // snippet:end
 
+// snippet:two
+// noReply is the error of a provider whose answer never came.
+type noReply struct{ err error }
+
+func (e noReply) Error() string   { return "no reply: " + e.err.Error() }
+func (e noReply) Permanent() bool { return false }
+
+// neitherPaid is what an action returns when one provider said nothing and the other one no.
+func neitherPaid(lost error) error {
+	return errors.Join(noReply{lost}, workflow.Permanent(ErrDeclined))
+}
+
+// snippet:end
+
 // table is the host's error codes.
 func table() (*workflow.ErrorCodes, error) {
 	// snippet:codes

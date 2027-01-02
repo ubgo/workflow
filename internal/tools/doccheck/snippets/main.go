@@ -26,6 +26,11 @@
 // common indentation is removed, so a region inside a function reads as
 // top-level code.
 //
+// A Go block with no such marker is a problem too: nothing builds it. One that cannot come
+// from an example says why, for whoever reads the source of the guide:
+//
+//	<!-- no snippet: it is code for v0.2 -->
+//
 // Usage: go run ./internal/tools/doccheck/snippets [-root DIR] [-sync] FILE_OR_DIR...
 // Without -sync it exits 1 and names every stale, missing or malformed
 // snippet; with -sync it rewrites stale blocks in place and still fails on
@@ -51,6 +56,9 @@ var skipDirs = map[string]bool{".git": true, "node_modules": true, "vendor": tru
 
 // marker is the guide-side comment naming a snippet's source.
 var marker = regexp.MustCompile(`^<!--\s*snippet:\s*([^#\s]+)(?:#(\S+))?\s*-->\s*$`)
+
+// noMarker is the comment of a Go block that no example can have, with the reason.
+var noMarker = regexp.MustCompile(`^\s*<!--\s*no snippet:\s*\S.*-->\s*$`)
 
 // srcMarker is a source-side region marker in any of the comment styles.
 var srcMarker = regexp.MustCompile(`^\s*(?://|#|--)\s*snippet:(\S+)\s*$`)
@@ -134,10 +142,21 @@ func checkFile(w io.Writer, root, file string, sync bool) (int, error) {
 		say(line, format, a...)
 	}
 	var out []string
+	before := "" // the last line above with text
 	for i := 0; i < len(lines); i++ {
 		out = append(out, lines[i])
 		m := marker.FindStringSubmatch(lines[i])
 		if m == nil {
+			if lang, end := block(lines, i); end > 0 { // no marker stands above it
+				if lang == "go" && !noMarker.MatchString(before) {
+					report(i+1, "a Go block that is not copied from an example: nothing builds it")
+				}
+				out = append(out, lines[i+1:end+1]...)
+				i = end
+			}
+			if strings.TrimSpace(lines[i]) != "" {
+				before = lines[i]
+			}
 			continue
 		}
 		at := i + 1
@@ -185,6 +204,24 @@ func checkFile(w io.Writer, root, file string, sync bool) (int, error) {
 		}
 	}
 	return problems, writeErr
+}
+
+// block returns the language of the fenced block that opens at line i, and the line that
+// closes it, the last one when none does; 0 when no block opens there.
+func block(lines []string, i int) (lang string, end int) {
+	open := strings.TrimSpace(lines[i])
+	lang = strings.TrimLeft(open, "`")
+	fence := open[:len(open)-len(lang)]
+	if len(fence) < 3 || strings.Contains(lang, "`") {
+		return "", 0
+	}
+	for end = i + 1; end < len(lines)-1 && strings.TrimSpace(lines[end]) != fence; {
+		end++
+	}
+	if words := strings.Fields(lang); len(words) > 0 {
+		return words[0], min(end, len(lines)-1)
+	}
+	return "", min(end, len(lines)-1)
 }
 
 func label(file, name string) string {

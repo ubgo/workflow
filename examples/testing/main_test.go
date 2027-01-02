@@ -13,7 +13,10 @@ import (
 
 	"github.com/ubgo/workflow"
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/cron"
+	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/filestore"
+	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/workflowtest"
 )
 
@@ -90,6 +93,16 @@ func TestSaveHistories(t *testing.T) {
 	save := workflowtest.SaveHistory("testdata/histories")
 	workflowtest.Check(t, (&desk{}).trial(), alice, workflowtest.Errors(Codes), save)
 	workflowtest.Check(t, (&desk{}).trial(), alice, workflowtest.Errors(Codes), save, workflowtest.Answers(Cancel, "too expensive"))
+}
+
+// snippet:end
+
+// snippet:requires
+func TestTheHostHasWhatTheTrialNeeds(t *testing.T) {
+	eng := engine.New(memory.New()) // make it as in production
+	trial := (&desk{}).trial()
+	nightly := workflow.Schedule(trial, "nightly", cron.Spec{Expr: "30 2 * * *"}, alice)
+	workflowtest.Requires(t, eng.Features(), trial, nightly)
 }
 
 // snippet:end

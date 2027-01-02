@@ -102,3 +102,57 @@ func TestRegionTrailingBlank(t *testing.T) {
 		t.Errorf("fn = %q, want %q", strings.Join(got, "\n"), want)
 	}
 }
+
+// TestAGoBlockNeedsAMarker: a block that nobody copied from an example is never built.
+func TestAGoBlockNeedsAMarker(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "x/main.go", src)
+	write(t, dir, "docs/a.md", strings.ReplaceAll(`Text.
+
+~go
+a := 1
+~
+
+1. In a list:
+
+   ~go
+   b := 2
+   ~
+
+<!-- no snippet: it is code for v0.2 -->
+
+~go
+c := 3
+~
+
+<!-- no snippet: -->
+~go
+d := 4
+~
+
+~text
+~sh
+go test
+~
+
+<!-- snippet: x/main.go#inner -->
+~go
+if a > 0 {
+	b := 2
+}
+~
+`, "~", "```"))
+	var sb strings.Builder
+	n, err := run(&sb, dir, false, []string{"docs"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []string{"docs/a.md:3:", "docs/a.md:9:", "docs/a.md:20:"} {
+		if !strings.Contains(sb.String(), at) {
+			t.Errorf("no word of the block at %s", at)
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d problems, want 3:\n%s", n, &sb)
+	}
+}
