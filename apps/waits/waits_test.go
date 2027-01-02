@@ -4,6 +4,7 @@ package waits
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -29,8 +30,10 @@ import (
 const (
 	signals = 200
 	pause   = 10 * time.Millisecond // between two writes of the app
-	busy    = "?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)"
 )
+
+// busy is how a file is opened. The other processes of a play get the same WAITS_BUSY.
+var busy = "?_pragma=busy_timeout(" + cmp.Or(os.Getenv("WAITS_BUSY"), "10000") + ")&_pragma=journal_mode(WAL)"
 
 var (
 	join   = workflow.NewSignal[int]("join")

@@ -33,6 +33,12 @@ func TestTurns(t *testing.T) {
 	}
 }
 
+// TestTwoAt30s is two programs on one file, each with a busy_timeout of 30 s.
+func TestTwoAt30s(t *testing.T) {
+	t.Setenv("WAITS_BUSY", "30000")
+	turns(t, "true", "waits", "^TestWaits$/^two$/^(same|handle|process|seldom)$")
+}
+
 func TestSeedRace(t *testing.T) { turns(t, "true", "seedbank", "^TestTooFewOf200BuyersPay$") }
 
 // turns does not fail when a play is red: the plays are read from what it prints.
