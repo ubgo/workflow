@@ -199,8 +199,9 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 // the call that the error names). One refusal it cannot foresee: Reset
 // also returns journal.ErrLeaseLost while another operator changes the run.
 //
-// It returns ErrMovedOn when From names a call that an earlier attempt or generation made
-// and the current attempt did not: somebody changed the run since you read it, so read it again.
+// One error is its own: ErrMovedOn, when From names a call that an earlier attempt or
+// generation made and the current attempt did not. Somebody changed the run since you read it,
+// so read it again. Reset, which is not told what you saw, returns ErrNotFound there.
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
 	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
 	if err != nil {
