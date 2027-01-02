@@ -37,7 +37,7 @@ type Worker struct {
 	claims again         // of the claim; the loop's own
 	ticks  again         // of the read of the due schedules; the schedule round's own
 	stuck  []stuckTick   // the schedules whose tick failed, the one that waits longest first; the schedule round's own
-	asked  atomic.Uint64 // the calls of Idle so far
+	asked  atomic.Uint64 // the looks that Idle asked for so far
 }
 
 type workerState struct {

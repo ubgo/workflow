@@ -192,7 +192,7 @@ type again struct {
 	tries int   // in a row
 	until time.Time
 	wait  time.Duration
-	asked uint64      // Worker.asked at the last try: a call of Idle since then ends the pause
+	asked uint64      // Worker.asked at the last try: a look that Idle asked for since then ends the pause
 	look  *time.Timer // makes the loop look at the end of the pause; nil: nothing does
 }
 
