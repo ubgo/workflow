@@ -138,6 +138,43 @@ func TestRestBeginsBeforeAWriteThatLastsTooLong(t *testing.T) {
 	}
 }
 
+// TestRestOfAStoreWithLongWrites: however long its writes take, a store rests for 210 ms at
+// most and once a moment, and gets every write through. In such a rest too, a renewal and
+// a write whose ctx is nearly over go on.
+func TestRestOfAStoreWithLongWrites(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	soon, stop := context.WithTimeout(ctx, urgentWithin-time.Millisecond)
+	defer stop()
+	for _, long := range []time.Duration{300 * time.Millisecond, 1400 * time.Millisecond, 1600 * time.Millisecond, 20 * time.Second} {
+		r := newRestRig()
+		begun := r.at
+		var rested time.Duration
+		for i := range 30 {
+			length := r.left()
+			if length > 2*restFor {
+				t.Fatalf("writes of %v: a rest of %v before write %d", long, length, i)
+			}
+			if length > 0 && rested == 0 {
+				r.write(t, ctx, laneRenew, 0) // would hang if it waited
+				r.write(t, soon, laneWork, 0)
+			}
+			r.move(length)
+			rested += length
+			if more := r.left(); more != 0 {
+				t.Fatalf("writes of %v: rests %v more after its rest", long, more)
+			}
+			r.write(t, ctx, laneWork, long)
+		}
+		if rested == 0 {
+			t.Errorf("writes of %v: it never rested", long)
+		}
+		if moments := r.at.Sub(begun)/restEvery + 1; rested > moments*2*restFor {
+			t.Errorf("writes of %v: rested %v in %d moments", long, rested, moments)
+		}
+	}
+}
+
 // TestRestWhenTheClockJumps: a jump to an earlier or a later time brings one rest at most,
 // and none that is longer.
 func TestRestWhenTheClockJumps(t *testing.T) {
