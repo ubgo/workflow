@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"slices"
 	"strings"
@@ -37,7 +38,7 @@ const (
 	momentKept       = "a customer was told of a run that was deleted"
 	momentTogether   = "a prune and a start came at one moment"
 	momentRepaired   = "a failed order was repaired from its child"
-	momentCut        = "a try was cut off in a branch of a branch, and did its work all the same"
+	momentCut        = "a try was cut off in a branch, and did its work all the same"
 	momentLimit      = "the time of a whole order was over"
 	momentDone       = "an order came to its end"
 	momentUndone     = "an order that was done was given back whole"
@@ -100,7 +101,7 @@ type momentRound struct {
 type momentPlan struct {
 	charge, ship, wait time.Duration // how long each takes; a wait of 0: the order waits for no letter; below: its time is over
 	selects            bool          // it waits with a Select
-	toll               int           // 0: none; else a branch in a branch pays one, and as many tries less one are cut off
+	toll               int           // 0: none; else a branch pays one, and as many tries less one are cut off
 	detached           bool          // the child goes on when its time is over
 	stubborn           bool          // the depot does not hear that it should stop
 	fails              bool          // the first time the depot is closed
@@ -214,9 +215,11 @@ func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 	m.host = host(m.at)
 	m.play()
 	m.stop()
-	life := Life{Log: slices.Clone(m.log), Count: m.count}
+	m.mu.Lock() // somebody may still be in the middle of an act
+	defer m.mu.Unlock()
+	life := Life{Log: slices.Clone(m.log), Count: maps.Clone(m.count)}
 	if m.fault != "" {
-		m.count[m.fault]++
+		life.Count[m.fault]++
 		life.Faults = map[string]string{m.fault: m.how + "\n" + strings.Join(m.log, "\n")}
 	}
 	return life
@@ -275,6 +278,9 @@ func (m *momentLife) order(version int, opts ...workflow.DefineOption) workflow.
 		}
 		charge, _ := workflow.LastCall(ctx)
 		toll := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) { return m.paysToll(ctx, item) })
+		look := workflow.Go(ctx, func(ctx workflow.Ctx) (bool, error) {
+			return workflow.Run(ctx, "look", func(context.Context) (bool, error) { return true, nil })
+		})
 		round := momentRound{Receipt: receipt}
 		limits := []workflow.ChildOption{workflow.Timeout(momentTime * m.unit)}
 		if plan.detached {
@@ -290,6 +296,9 @@ func (m *momentLife) order(version int, opts ...workflow.DefineOption) workflow.
 			return s, err
 		}
 		if round.Toll, err = toll.Get(ctx); err != nil {
+			return s, err
+		}
+		if _, err := look.Get(ctx); err != nil {
 			return s, err
 		}
 		s.Rounds = append(s.Rounds, round)
@@ -325,20 +334,13 @@ func (m *momentLife) kid() workflow.Flow[momentItem, string] {
 	}).LimitBy(2, func(momentItem) string { return "van" }, workflow.ReleaseWhileWaiting())
 }
 
-// paysToll pays the toll of a round in a branch of the branch that it runs in, beside another call. The first tries
-// work for longer than they may, and do not hear that.
+// paysToll pays the toll of a round in a branch. The first tries work for longer than they may, and do not hear that.
 func (m *momentLife) paysToll(ctx workflow.Ctx, item momentItem) (string, error) {
 	if m.plan[item.Round].toll == 0 {
 		return "", nil
 	}
-	pays := workflow.Go(ctx, func(ctx workflow.Ctx) (string, error) {
-		return workflow.Do(ctx, "toll", momentToll{m}, item, workflow.Timeout(m.unit),
-			workflow.Retry(workflow.RetryPolicy{Attempts: 20, Initial: m.unit, Max: m.unit}))
-	})
-	if _, err := workflow.Run(ctx, "look", func(context.Context) (bool, error) { return true, nil }); err != nil {
-		return "", err
-	}
-	return pays.Get(ctx)
+	return workflow.Do(ctx, "toll", momentToll{m}, item, workflow.Timeout(m.unit),
+		workflow.Retry(workflow.RetryPolicy{Attempts: 20, Initial: m.unit, Max: m.unit}))
 }
 
 // letter waits for a letter as long as the plan says.
