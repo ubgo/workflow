@@ -251,9 +251,10 @@ func (o QueueOption) spawnOpt(s *childSettings) { s.queue = o.name }
 // One flow with one input is one run of a call. So a start that failed may be made again at
 // once, also in a transaction begun anew: it never makes a second run. When Start gave this
 // try the run before, it returns ErrExists, with the handle of that run, which also gets the
-// signal of this start if it is another one. If you want two runs, or they differ in anything else, such as their signal, give each a [Key] with
-// [KeepKey]. A flow's own Ctx is refused, since a start is not a saved call (use Spawn or
-// Call); the one exception is a plain job's body.
+// signal of this start if it is another one. If you want two runs, or they differ in
+// anything else, such as their signal, give each a [Key] with [KeepKey]. A flow's own Ctx is
+// refused, since a start is not a saved call (use Spawn or Call); the one exception is a
+// plain job's body.
 func (fl Flow[In, Out]) Start(ctx context.Context, h Host, in In, opts ...StartOption) (Handle[Out], error) {
 	cs, err := hostCall(ctx, "Start", true)
 	if err != nil {
