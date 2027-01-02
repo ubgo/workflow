@@ -41,7 +41,8 @@ func (p past) String() string {
 
 // Each of these is a column: no text may leave it out.
 var (
-	places  = []string{"the order", "a child that failed", "a child that is done", "an item that failed"}
+	places = []string{"the order", "a child that failed", "a child that is done", "an item that failed",
+		"a child of an older generation", "a done child of an older generation"}
 	refunds = []string{"none", "done", "refused", "in doubt", "twice perhaps", "by the order", "by the order in doubt"}
 	undos   = []string{"none", "done", "refused", "in doubt", "cancelled"}
 	laters  = []string{"nothing", "asked again", "a new key", "another generation", "a cancel", "the child alone", "a prune"}
@@ -132,8 +133,16 @@ func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 	if p.place == "the order" {
 		return payer("order", true), payer("pay", true)
 	}
-	pay = payer("pay", p.place != "a child that is done")
+	pay = payer("pay", !strings.Contains(p.place, "done"))
 	return workflow.Define("order", func(ctx workflow.Ctx, in string) (string, error) {
+		if strings.HasSuffix(p.place, "older generation") { // the order does not wait for what becomes of it
+			if in == "second" {
+				_, err := workflow.Run(ctx, "look", func(context.Context) (int, error) { return 1, nil }, workflow.ReadOnly())
+				return "", errors.Join(err, errors.New("no van this month"))
+			}
+			_, _ = workflow.Call(ctx, "pay", pay, in, workflow.Detach())
+			return "", workflow.Ref[string, string]("order").ContinueAsNew(ctx, "second")
+		}
 		if p.place == "an item that failed" {
 			g, err := workflow.Spawn(ctx, "pay", pay, []string{in})
 			if err != nil {
@@ -281,10 +290,14 @@ func (o *office) child(ctx context.Context) (workflow.RunID, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(v.Children) == 0 {
+	links := slices.Clone(v.Children)
+	for _, s := range slices.Backward(v.Past) {
+		links = append(links, s.Children...)
+	}
+	if len(links) == 0 {
 		return "", errNone
 	}
-	return v.Children[len(v.Children)-1].Run, nil
+	return links[0].Run, nil
 }
 
 // text is what one reader tells of one run.
@@ -335,10 +348,13 @@ func (o *office) texts(ctx context.Context, url string) (out []text, err error) 
 }
 
 // asks are the words that send a person to money, or say that some stands.
-var asks = regexp.MustCompile(`by hand|[Gg]ive (it )?back|still stand|stands|may have happened|new run|runs again|RUNS AGAIN|look at the provider|charge#0`)
+var asks = regexp.MustCompile(`by hand|[Gg]ive (it )?back|still stand|stands|new run|look at the provider|charge#0`)
 
 // names are the words that say that it may be back, or who knows.
 var names = regexp.MustCompile(`refund#0|undo of|undo\.Plan|undo\.Run|given back|gave (it |something |this one )?back|may be back|undo of it began`)
+
+// saysBack are the words of undo.Plan for a payment that is back, or may be.
+var saysBack = regexp.MustCompile(`an undo of (it|this run) began|undo gave this one back already|may have given it back|nobody knows`)
 
 // Money went back, or may have, in each way that there is, and a person reads each text that
 // the library has for that order. What may have given the payment back is named, and what is surely
@@ -465,7 +481,10 @@ func (o *office) holdPlan(ctx context.Context, t *testing.T, p past, acts []undo
 		}
 	}
 	for _, n := range plan.NotCovered {
-		if names.MatchString(strings.ReplaceAll(n.Why, "NextKey", "")) {
+		if strings.HasSuffix(n.Key, "~body") {
+			continue // of a generation that paid nothing
+		}
+		if saysBack.MatchString(n.Why) {
 			told = append(told, n.Key+": "+n.Why)
 		} else {
 			open = append(open, n.Key+": "+n.Why)

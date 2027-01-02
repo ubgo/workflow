@@ -28,7 +28,7 @@ what to do: The call courier#0 failed for good and the run's code did not handle
   2. Or deploy code that handles the error, then resume it
      A resume makes no failed call again: courier#0 returns the error it saved, so on the code that failed the run fails again at once. It helps only after a deploy that changes what the code does after that error.
   3. Cancel it
-     End the run here. If the work still has to happen, start a new run.
+     End the run here. If the work still has to happen, start a new run. It sends again what still stands of this one: ask undo.Plan first.
 
 # snippet:calls
 CALL          KIND    STATUS                      TRIES  ENDED                 ERROR
@@ -95,7 +95,7 @@ what to do: The code deployed for flow order version 1 no longer makes the calls
   4. Reset it from the call that differs, or from the start
      Preview the reset first: it lists the calls that run again and the effects that have no key. Calls before the point stay; calls at or after it run again under the code deployed now, each under the key it had. It is refused when a child it would start again gave something back: the preview lists what stands then.
   5. Cancel it
-     End the run here. If the work still has to happen, start a new run.
+     End the run here. If the work still has to happen, start a new run. It sends again what still stands of this one: ask undo.Plan first.
 
 CALL          KIND    STATUS   TRIES  ENDED                 ERROR
 charge#0      do      done     1      2027-01-04T10:00:00Z  -

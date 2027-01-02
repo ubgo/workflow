@@ -106,7 +106,7 @@ func PlanReset(v View, req ResetRequest, read ReadRun) (ResetPlan, error) {
 
 // wasCancelled refuses to reset a run that was cancelled.
 func wasCancelled(run RunID) error {
-	return fmt.Errorf("%w: run %s was cancelled: start a new run", ErrRunEnded, run)
+	return fmt.Errorf("%w: run %s was cancelled: start a new run, which sends again what still stands of this one (undo.Plan says what does)", ErrRunEnded, run)
 }
 
 // hasFamily reports whether a run called v, or v ever called one, in whichever

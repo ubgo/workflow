@@ -194,7 +194,7 @@ func printDetail(inv *invocation, d detailJSON) error {
 }
 
 // printNotShown says what else belongs to the run: a charge of an older attempt or generation, or of a child, is in no
-// line above, and may stand all the same.
+// line above, and may stand all the same. Nor is a refund that a run above made of what this one did.
 func printNotShown(inv *invocation, d detailJSON) {
 	var parts []string
 	for _, p := range []struct {
@@ -207,6 +207,9 @@ func printNotShown(inv *invocation, d detailJSON) {
 		case p.n > 1:
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.many))
 		}
+	}
+	if d.Parent != "" {
+		fprintln(inv.stdout, "not shown: what the runs above did. One of them may have given back what this run did: undo.Plan of the topmost run tells")
 	}
 	if len(parts) > 0 {
 		fprintf(inv.stdout, "not shown: the calls of %s. What they did may still stand: undo.Plan tells\n", strings.Join(parts, " and "))

@@ -88,7 +88,7 @@ func (ad adviser) step(op Operation, title, detail string) Step {
 }
 
 func (ad adviser) cancel() Step {
-	return ad.step(OpCancel, "Cancel it", "End the run here. If the work still has to happen, start a new run.")
+	return ad.step(OpCancel, "Cancel it", "End the run here. If the work still has to happen, start a new run. It sends again what still stands of this one: ask undo.Plan first.")
 }
 
 // The titles of the step that reset makes, when it is not the first one.
