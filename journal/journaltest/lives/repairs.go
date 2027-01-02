@@ -152,7 +152,12 @@ func Repairs(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 		m.replies = append(m.replies, pick(r, StartAnswered, StartLost, StartFailed))
 	}
 	for range 1 + r.Intn(4) {
-		m.acts = append(m.acts, insideAct{point: pick(r, WorkerPoints()...), nth: 1 + r.Intn(12), what: pick(r, repairActs...)})
+		a := insideAct{point: pick(r, WorkerPoints()...), nth: 1 + r.Intn(12), what: pick(r, repairActs...)}
+		// a pass saves under its lock, and no time passes in a bubble while another goroutine waits for that
+		if isBubble := unit >= time.Second; isBubble && a.what == repairSlow && (a.point == BeforePut || a.point == AfterPut) {
+			a.point = AfterRead
+		}
+		m.acts = append(m.acts, a)
 	}
 	for range 5 {
 		m.seeds = append(m.seeds, r.Int63())
