@@ -539,9 +539,10 @@ func (p *pass) isMade(o journal.OwedCall, but string) bool {
 
 // isMadeBy reports whether call r makes the owed call o again, so that nothing of it can
 // happen twice: the same request under the same key, for a Do sent by the same action, since
-// another one may be another provider that never saw the key.
+// another one may be another provider that never saw the key. A call that ended unsent counts
+// too: the flow asked for the same, and the error it got names the older work.
 func isMadeBy(o journal.OwedCall, r journal.Record) bool {
-	if o.Request == "" || r.Request != o.Request || r.Kind != o.Kind || r.OnlyLooks() {
+	if o.Request == "" || cmp.Or(r.Request, r.Meant) != o.Request || r.Kind != o.Kind || r.OnlyLooks() {
 		return false
 	}
 	return r.Kind != journal.KindDo || r.Action == o.Action && (r.Keyed || !o.Keyed)
