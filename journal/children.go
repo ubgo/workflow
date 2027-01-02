@@ -434,8 +434,8 @@ func (c *caller) forgetChanged(child RunID) {
 // is withdrawn from its parent first, and will be sent again: once the parent
 // took it, only a reset of the parent helps.
 func resume(tx Tx, st *RunState, now time.Time) error {
-	if st.isPlainJob() { // failed or changed: a job has no saved call to continue over
-		return fmt.Errorf("%w: run %s is a plain job, which has no saved call to continue over: reset it from %q", ErrMisuse, st.Run, FromBody)
+	if st.isPlainJob() { // failed or changed
+		return fmt.Errorf("%w: run %s saved no call to continue over, as a plain job, or a flow that stopped before its first call: reset it from %q", ErrMisuse, st.Run, FromBody)
 	}
 	if err := st.checkResume(readerOf(tx)); err != nil {
 		return err

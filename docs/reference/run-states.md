@@ -50,7 +50,7 @@ cancelled no      no      no      no      no
 
 - **send**: give it a signal, with [`workflow.Send`](https://pkg.go.dev/github.com/ubgo/workflow#Send). A signal to a run that is over is refused with [`ErrRunEnded`](https://pkg.go.dev/github.com/ubgo/workflow#ErrRunEnded).
 - **cancel**: [`Cancel`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Cancel). A running run is asked to stop, and ends when its worker has seen it, or when the lease ends.
-- **resume**: [`Resume`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Resume) lets the function run again over what is saved. A failed call stays failed. A plain job that failed is not resumed, since it has nothing saved to go on from.
+- **resume**: [`Resume`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Resume) lets the function run again over what is saved. A failed call stays failed. A plain job is not resumed, nor a flow that stopped before its first call: nothing is saved to go on from. Reset it from `"~body"`.
 - **reset**: [`Reset`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Reset) runs it again from one of its calls. A running run must stop first.
 - **move**: [`Move`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Move) gives the run to another version of the flow. The table shows that the state allows it. It is still refused when no worker has that version.
 

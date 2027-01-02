@@ -286,6 +286,9 @@ func run(ctx context.Context, w io.Writer) error {
 	if err := runBilling(ctx, w); err != nil {
 		return err
 	}
+	if err := runCourse(ctx, w); err != nil {
+		return err
+	}
 	if err := runDecode(ctx, w, dir+"/cards"); err != nil {
 		return err
 	}

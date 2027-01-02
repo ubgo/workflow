@@ -68,6 +68,7 @@ func (f defineFunc) defineOpt(s *flowSettings) { f(s) }
 //
 // Two versions are two values of Define with one name, both given to the worker. Their input
 // types may differ: each run reads its saved input as the type of the body that runs it.
+// With [ContinueFrom] or [UpgradeFrom] a field that changes its type needs a new name.
 func Version(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.version, s.versionSet = n, true })
 }
@@ -88,6 +89,12 @@ func UpgradeFrom(n int) DefineOption {
 // its own version and the state itself says that it is old, such as by a field that the
 // new form leaves empty. A field of the old state that the new type no longer has is dropped
 // without an error, so keep it in the type for as long as such a state may come.
+//
+// A field whose type changes needs a new name, beside the old one. A state that this body
+// cannot read, such as a text where the new type has a list, stops the run as changed when
+// its next generation starts, and so each run of the flow in turn. Nothing is lost: correct
+// the type, and reset each from journal.FromBody, since it made no call to resume over.
+// workflowtest.Replay and the tool workflowvet find such a field before the deploy.
 //
 // The next generation gets its version at the moment of ContinueAsNew, also when it first
 // waits for weeks. One that began a day before the deploy keeps the old version to its end,

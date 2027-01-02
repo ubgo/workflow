@@ -23,6 +23,9 @@ import (
 // begins with "~", and one that is not UTF-8 or has a zero byte. It returns
 // ErrUnsupported when the backend has no limits (backend.CapLimits). It does not know
 // which keys LimitBy gives: a key with a typing error is saved, and limits nothing.
+//
+// To stop a key for a while and give it its number back, keep that number yourself, or read
+// it before: Backend().(backend.Limiter).Holding(ctx, key) returns what is set now.
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	if err := hostkit.HostCall(ctx, "SetLimit"); err != nil {
 		return err

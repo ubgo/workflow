@@ -88,6 +88,10 @@ func SinceReached() WaitOption { return sinceReached{} }
 //
 // The flow does not learn when the signal was kept. When that matters, let the sender put
 // the time in the value.
+//
+// A sender does not learn whether the signal was in time. When a person must read "too late"
+// at once, let a row of the app decide: the handler changes it only while it is open, and
+// then sends; after the wait a Do closes the row and returns what it holds.
 func Wait[T any](ctx Ctx, id string, s Signal[T], opts ...WaitOption) (T, error) {
 	var zero T
 	var set waitSettings

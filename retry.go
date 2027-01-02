@@ -168,6 +168,8 @@ func (p RetryPolicy) delay(tries int, err error) time.Duration {
 // Where noReply is an error of your own with a method Permanent() bool that returns false,
 // the whole is not permanent: the next try, and a reset, send the same key again. Without that
 // method noReply says nothing, and the whole is a no, so give such an error the method.
+//
+// Permanent(nil) is nil.
 func Permanent(err error) error {
 	if err == nil {
 		return nil
@@ -368,7 +370,7 @@ const maxSnoozes = 100
 // RetryAfter is a failed try whose next one waits d instead of the backoff:
 // a provider's Retry-After header. The policy's Max does not cut it. A d
 // below 0 counts as 0. It counts as a try, so without a policy that allows another it
-// fails like any error.
+// fails like any error. So it is with a nil err: RetryAfter(d, nil) is an error too.
 func RetryAfter(d time.Duration, err error) error {
 	if err == nil {
 		err = errors.New("workflow: retry later")

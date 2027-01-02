@@ -52,8 +52,9 @@ func (e *Engine) Cancel(ctx context.Context, ref workflow.RunRef) error {
 // for good, in an outage for example, fails the run again: to make that call again,
 // use Reset.
 //
-// It returns ErrMisuse for a plain job, which has no place to continue from
-// (reset it from journal.FromBody), and for a child whose parent already used its
+// It returns ErrMisuse for a run that saved no call, which has no place to continue from:
+// a plain job, and a flow that stopped before its first call, such as on an input that the
+// code cannot read. Reset it from journal.FromBody. So it does for a child whose parent already used its
 // failure; ErrRunEnded for a run that has ended; and ErrNotFound when there is none.
 //
 // A run that stopped because a child of it changed, as its error says, goes on by

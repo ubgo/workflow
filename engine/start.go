@@ -320,7 +320,9 @@ func (e *Engine) StartTx(ctx context.Context, tx *sql.Tx, req workflow.StartRequ
 // one in the same action and start again: that is one run too. An action that was given the
 // run already and did not hear of the commit gets ErrExists with it, and is done.
 //
-// Every other method works outside tx. Do not keep it after tx ends.
+// Every other method works outside tx. Do not keep it after tx ends. A Send after the
+// commit is lost when the process dies between the two. So let the flow read your row when
+// its wait is over, or start in tx a small flow that sends.
 func (e *Engine) Tx(tx *sql.Tx) workflow.Host { return txHost{Engine: e, tx: tx} }
 
 // txHost is an Engine whose Start is StartTx.

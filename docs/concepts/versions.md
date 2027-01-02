@@ -213,6 +213,57 @@ Every month costs 20 euros. Do not convert on `Info(ctx).PrevPin`, the version t
 
 A generation gets its version when the one before calls `ContinueAsNew`, and not when it first does something. Say a run goes on as new each year, after the rent of December is paid on December 1. A deploy on December 15 is too late for it: the year that waits for January is there already. It keeps version 1 until the next December, and code that asks for the version follows the old rules until then. So if a price changes on a date, let the code ask for the date of the month it charges, not for the version.
 
+**A field that changes its type needs a new name.** In version 1 a course has one teacher, a text. Version 2 wants a list:
+
+<!-- snippet: examples/versions/retyped.go#retyped -->
+```go
+// Course is the state of version 1: each year of a pupil has one teacher.
+type Course struct {
+	Pupil   string `json:"pupil"`
+	Years   int    `json:"years"`
+	Teacher string `json:"teacher"`
+}
+
+// CourseWrong has the list under the old name. Every run of version 1 stops on it.
+type CourseWrong struct {
+	Pupil    string   `json:"pupil"`
+	Years    int      `json:"years"`
+	Teachers []string `json:"teacher"`
+}
+
+// CourseV2 has the list under a name of its own, beside the old field.
+type CourseV2 struct {
+	Pupil    string   `json:"pupil"`
+	Years    int      `json:"years"`
+	Teacher  string   `json:"teacher,omitempty"` // only in a state of version 1
+	Teachers []string `json:"teachers,omitempty"`
+}
+
+// courseV2 brings a state of version 1 into the new form, once.
+func courseV2() workflow.Flow[CourseV2, string] {
+	return course(func(c *CourseV2) int {
+		if c.Teacher != "" {
+			c.Teachers, c.Teacher = []string{c.Teacher}, ""
+		}
+		c.Years--
+		return c.Years
+	}, workflow.Version(2), workflow.ContinueFrom(1))
+}
+```
+
+A program with `CourseWrong` starts, and all looks well until the first course goes on as new. Then its state cannot be read, and the run stops as changed. So does each other one in turn, perhaps all of them in one summer night:
+
+<!-- snippet: examples/versions/output.txt#retyped -->
+```text
+september, version 1: waiting, on version 1
+the wrong version 2 is there: waiting, on version 1
+a year later: changed, on version 2
+the right version 2, and a reset: waiting, on version 2
+{Pupil:ann Years:0 Teacher: Teachers:[ines]}
+```
+
+Nothing is lost. Deploy the corrected type, and [reset](recovery.md) each run from `"~body"`: `Resume` refuses a run that stopped before its first call. Runs that were started on the wrong version hold the list under the old name, so they need a type that reads both. It is easier to find the mistake before: both [checks](#check-before-you-deploy) do.
+
 With only `UpgradeFrom`, a run would stay on version 1 for ever. With only `ContinueFrom`, the old body must stay to finish the current generation.
 
 ## Saved values and new types

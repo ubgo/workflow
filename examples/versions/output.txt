@@ -20,6 +20,13 @@ acme: 20 euros, 2000 cents, 2000 cents
 bolt: 20 euros, 20 euros, 2000 cents, 2000 cents
 cora: 20 euros, 20 euros, 2000 cents, 2000 cents
 # snippet:end
+# snippet:retyped
+september, version 1: waiting, on version 1
+the wrong version 2 is there: waiting, on version 1
+a year later: changed, on version 2
+the right version 2, and a reset: waiting, on version 2
+{Pupil:ann Years:0 Teacher: Teachers:[ines]}
+# snippet:end
 # snippet:decode
 {Token:tok_7 Max:0 Country:}
 # snippet:end

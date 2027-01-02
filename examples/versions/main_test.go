@@ -282,3 +282,25 @@ func TestEachMonthCostsTheSameAfterTheDeploy(t *testing.T) {
 		}
 	}
 }
+
+// Before the deploy: a saved run of version 1 says that the wrong version 2 cannot go on
+// with it, and nothing of the right one.
+func TestReplayFindsARetypedField(t *testing.T) {
+	store := filestore.Dir(t.TempDir())
+	if _, err := workflow.RunInline(t.Context(), courseV1(), Course{Pupil: "ann", Years: 2, Teacher: "ines"}, workflow.Store(store), workflow.RunIDOf("ann")); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatal(err)
+	}
+	saved, err := store.View(t.Context(), "ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops := func(v2 workflow.Definition) []workflowtest.Divergence {
+		return workflowtest.Replay(t.Context(), []workflow.Definition{courseV1(), v2}, []workflowtest.History{saved})
+	}
+	if got := stops(courseWrong()); len(got) != 1 || !strings.Contains(got[0].Reason, "version 2 says ContinueFrom(1) and cannot read it") {
+		t.Errorf("the wrong version 2: %v", got)
+	}
+	if got := stops(courseV2()); len(got) != 0 {
+		t.Errorf("the right version 2: %v", got)
+	}
+}
