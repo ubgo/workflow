@@ -109,13 +109,13 @@ The seat was booked last, so it goes first.
 
 Without `Skip`, `Plan` returns the same refusal as `Run`, and beside it a plan with all it can tell: what would be undone, what was undone already, and in `NotCovered` what it cannot cover, with the reason. Show that on your page, also after the undo. With any other error, and when the refusal has no `Keys` since what a run above this one did is not kept any more, the plan is empty: that means that nobody can tell, and not that there is nothing to undo.
 
-When a person looks at the plan and decides later, a colleague may reset the run in between, and the trip is booked after all. Pass `undo.Seen(plan.Mark)` to `Run`: it returns `journal.ErrPlanChanged` and undoes nothing when a run has changed since. A cancel of a run that had failed or changed does not count. So show the plan first, then cancel the run, then call `Run` with that mark.
+While a person decides, a colleague may reset the run, and the trip is booked after all. Pass `undo.Seen(plan.Mark)` to `Run`: it returns `journal.ErrPlanChanged` and undoes nothing when a run has changed since. A cancel of a run that had failed or changed does not count. So cancel between the two.
 
 ## An error says "may still stand"
 
 A run that was refused after it did other work ends its error with that work: `; may still stand: charge#0 (undo.Plan says what does)`. All that stood, or may have, when the run stopped is on that list: three things by name, the others as a number. The error, the [admin](../guides/operations.md) page and `journal.Standings` do not learn what an undo gave back, so a thing on the list may be back. So **ask `Plan` first, then pay or give back**:
 
-1. **Let the topmost run stop**: this one, or the one its parents lead to. Until then it may give things back itself, and `Plan` returns `ErrNotStopped`.
+1. **Let the topmost run stop**: this one, or the one its parents lead to. Until then `Plan` returns `ErrNotStopped`.
 2. **Call `Plan` for that run**, and find each thing in it. Read the plan also when it comes with a refusal, as above.
 
 | It is in | So | Do this |
@@ -125,6 +125,7 @@ A run that was refused after it did other work ends its error with that work: `;
 | `Effects` and `Undone`, or `GivenBack` | it is back | nothing. With a `Doubt` it may be back twice: ask the provider |
 | `NotCovered` | nobody knows, or your list has no undo for it | what its `Why` says: mostly ask the provider, settle it by hand, and `Skip` it |
 | `Passed` | a `workflow.Run` did it | look yourself |
+| no list, also not as `a1/charge#0` (an older attempt) or `pay#0/charge#0` (in a child) | nothing of it stands | nothing |
 
 To keep the charge and finish the work, [reset](../concepts/recovery.md#what-a-reset-does) this run: a new one would pay again. The reset is refused when an undo began. `Plan` never learns what you settle by hand: write it down.
 

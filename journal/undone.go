@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -316,31 +317,36 @@ func (p *planner) anewAfterUndo(held []UndoneCall) *ResetRequest {
 	return &again
 }
 
-// undoneNames are the names that NextKey takes for these calls, sorted. known is false when one has none: it is of an ended generation, or another
-// request has its place.
+// undoneNames are the names that NextKey takes for these calls, sorted. known is false when one
+// has none: it is of an ended generation, or another request has its place.
 func (v View) undoneNames(undone []UndoneCall) (names []string, known bool) {
 	calls := v.callsByKey()
+	now := map[string]bool{}
+	for _, r := range v.calls() {
+		now[r.Key] = true
+	}
+	// One request may have stood at two places. The one in the current attempt is where a reset
+	// makes it again, so it goes first, and the order of a map never decides.
+	places := slices.SortedFunc(maps.Keys(calls), func(a, b string) int {
+		if now[a] != now[b] {
+			if now[a] {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a, b)
+	})
 	known = true
 	for _, c := range undone {
-		id, name := c.Identity, ""
-		if id == BodyKey(v.Instance) {
+		name := ""
+		if c.Identity == BodyKey(v.Instance) {
 			name = FromBody
 		}
-		for key, r := range calls {
-			if r.Request == id && r.Request != "" {
-				name = key
+		for _, key := range places {
+			if name != "" {
+				break
 			}
-			if r.Kind != KindCall && r.Kind != KindSpawn {
-				continue
-			}
-			links := v.childrenOf(r)
-			switch {
-			case !slices.ContainsFunc(links, func(l ChildLink) bool { return l.Identity == id }):
-			case r.Kind == KindCall:
-				name = key
-			default:
-				name = key + "/" + shortItem(links, id)
-			}
+			name = v.nameAt(key, calls[key], c.Identity)
 		}
 		if name == "" {
 			known = false
@@ -350,6 +356,24 @@ func (v View) undoneNames(undone []UndoneCall) (names []string, known bool) {
 	}
 	slices.Sort(names)
 	return names, known
+}
+
+// nameAt is the name of the request or child id when call r at place key made it, else "".
+func (v View) nameAt(key string, r Record, id string) string {
+	if r.Kind == KindCall || r.Kind == KindSpawn {
+		links := v.childrenOf(r)
+		switch {
+		case !slices.ContainsFunc(links, func(l ChildLink) bool { return l.Identity == id }):
+		case r.Kind == KindCall:
+			return key
+		default:
+			return key + "/" + shortItem(links, id)
+		}
+	}
+	if r.Request == id && r.Request != "" {
+		return key
+	}
+	return ""
 }
 
 // undoneCalls are these calls in words.

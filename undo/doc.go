@@ -120,6 +120,10 @@
 //   - In NotCovered: nobody knows, or no action of the list can undo it. Its Why says what
 //     to do: mostly ask the provider, settle it by hand, and name it in [Skip].
 //   - In Passed: the work of a workflow.Run. Look yourself.
+//   - In none of them: nothing of it stands. Look first for its other names: a payment that
+//     two attempts asked for under one key may be there as a1/charge#0, by the older one, and a
+//     Call is there only with what its child did, as pay#0/charge#0. What you gave to Skip is in
+//     Skipped. An empty answer beside an error says nothing.
 //
 // With any other error the answer is empty, which never means that nothing is left. What
 // you settle by hand neither the error nor Plan learns of: write it down.
