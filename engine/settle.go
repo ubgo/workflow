@@ -305,7 +305,15 @@ func (p *pass) writeGiveBack(ctx context.Context, d time.Duration, needs []strin
 		p.e.logf(slog.LevelWarn, "give back failed: no clock", "run", p.id, "err", err)
 		return nil, err
 	}
-	set := journal.Settlement{Run: p.id, Abandon: true, Now: now, NeedsKey: p.keepable(needs), BodyUnsure: p.body.unsure, BodyKeyed: p.body.keyed, Unbegun: !p.body.began}
+	set := journal.Settlement{
+		Run:        p.id,
+		Abandon:    true,
+		Now:        now,
+		NeedsKey:   p.keepable(needs),
+		BodyUnsure: p.body.unsure,
+		BodyKeyed:  p.body.keyed,
+		Unbegun:    !p.body.began,
+	}
 	if d > 0 {
 		set.DueAt = now.Add(d)
 	}
