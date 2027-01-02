@@ -33,6 +33,9 @@ const (
 	BeforeRenew  InsidePoint = "before a lease is renewed"
 	AfterRenew   InsidePoint = "after a lease is renewed"
 	Withdrawn    InsidePoint = "when the end of a child was withdrawn"
+	BeforeTry    InsidePoint = "in a hook before a try"
+	AfterTry     InsidePoint = "in a hook after a try"
+	Told         InsidePoint = "as an observer is told"
 )
 
 var insidePoints = []InsidePoint{BeforeBegin, AfterBegin, AfterRead, BeforePut, AfterPut, BeforeSettle, AfterSettle, AtCharge}

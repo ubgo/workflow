@@ -214,6 +214,7 @@ func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 		a.what = pick(r, momentActs...)
 		m.acts = append(m.acts, a)
 	}
+	m.acts = append(m.acts, watcherActs(r, momentActs)...)
 	if r.Intn(5) == 0 {
 		m.limit = second(1, 9, 10, 11, 14, 20, 24, 25, 34)
 	}

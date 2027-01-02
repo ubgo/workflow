@@ -237,7 +237,7 @@ func (c *Crew) release(defs ...workflow.Definition) error {
 func (c *Crew) next() error {
 	ctx, stop := context.WithCancel(c.t.Context())
 	be := &workerStore{Store: c.db, at: c.at, stop: stop, all: &c.all, late: &c.late, held: &c.held, t: c.t}
-	w := engine.New(be, engine.Lease(c.lease), engine.Grace(c.grace), engine.Logger(nil)).Worker()
+	w := engine.New(be, append(c.watchers(be), engine.Lease(c.lease), engine.Grace(c.grace), engine.Logger(nil))...).Worker()
 	if err := w.Register(c.defs...); err != nil {
 		stop()
 		return err
@@ -251,6 +251,24 @@ func (c *Crew) next() error {
 		}
 	}()
 	return nil
+}
+
+// watchers are the hooks and the observer of a worker, in which somebody acts too. They may panic, as any code of a
+// host may, and a run that is given back for it comes again soon.
+func (c *Crew) watchers(be *workerStore) []engine.Option {
+	act := func(p lives.InsidePoint) {
+		if !be.isDead.Load() {
+			c.at(p)
+		}
+	}
+	return []engine.Option{
+		engine.Hook(workflow.Hooks{
+			Before: func(ctx context.Context, _ workflow.CallInfo) context.Context { act(lives.BeforeTry); return ctx },
+			After:  func(context.Context, workflow.CallInfo, workflow.CallResult) { act(lives.AfterTry) },
+		}),
+		engine.Observe(func(workflow.Observed) { act(lives.Told) }),
+		engine.GiveBackDelay(c.lease),
+	}
 }
 
 // die ends the worker at once: nothing it writes from now on is saved. Another one takes its place.

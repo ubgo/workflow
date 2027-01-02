@@ -30,6 +30,13 @@ func (m *momentLife) at(p InsidePoint) {
 		slices.ContainsFunc(acts, func(a insideAct) bool { return a.what == momentStart }) {
 		m.locked(func() { m.count[momentTogether]++ })
 	}
+	if panics, isLost := trips(p, acts); panics {
+		m.locked(func() {
+			m.moved = m.moved || isLost
+			m.count[lifeTrips+", "+string(p)]++
+		})
+		defer panic(errTrips) // when the others have acted
+	}
 	done := make(chan struct{}, len(acts))
 	for _, a := range acts { // two at one moment have no order
 		go func() {
@@ -43,6 +50,9 @@ func (m *momentLife) at(p InsidePoint) {
 }
 
 func (m *momentLife) act(a insideAct) {
+	if a.what == lifeTrips {
+		return
+	}
 	var err error
 	did := true
 	switch a.what {

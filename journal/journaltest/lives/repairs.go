@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math/rand"
 	"slices"
@@ -172,6 +173,7 @@ func Repairs(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 	for range 5 {
 		m.seeds = append(m.seeds, r.Int63())
 	}
+	m.acts = append(m.acts, watcherActs(r, repairActs)...)
 	m.say("seed %d: works for %v; refused first %v; the starts %v, and %d tries fail after one; only a later yes: %v; acts %+v",
 		seed, m.takes, m.noes, m.replies, m.trips, m.since, m.acts)
 	if m.host = host(m.at); m.host.Hang != nil {
@@ -218,6 +220,12 @@ func (m *repairLife) flow() workflow.Flow[int, RepairEnd] {
 			return end, err
 		}
 		if end.Parcel, err = workflow.Call(ctx, "ship", kid, 0); err != nil {
+			return end, err
+		}
+		if err := workflow.Progress(ctx, "it waits for a yes"); err != nil {
+			return end, err
+		}
+		if err := workflow.Event(ctx, "left", "the parcel has left", workflow.Attrs(slog.String("parcel", end.Parcel))); err != nil {
 			return end, err
 		}
 		var opts []workflow.WaitOption
@@ -422,6 +430,13 @@ func (m *repairLife) at(p InsidePoint) {
 			}
 		}
 	})
+	if panics, isLost := trips(p, acts); panics {
+		m.locked(func() {
+			m.isCut = m.isCut || isLost
+			m.count[lifeTrips+", "+string(p)]++
+		})
+		defer panic(errTrips) // when the others have acted
+	}
 	for _, a := range acts {
 		did := true
 		switch a.what {
@@ -595,6 +610,19 @@ func (m *repairLife) holdYes(v journal.View, last int) {
 		}
 	}
 	holds(v.Attempt, last)
+}
+
+// holdLine holds the history to one line for the parcel that the order has. m.mu is held.
+func (m *repairLife) holdLine(v journal.View, parcel string) {
+	var lines []string
+	for _, r := range v.Records {
+		if r.Kind == journal.KindEvent {
+			lines = append(lines, string(r.Output))
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], parcel) {
+		m.lie("the line of an event is not there once", "for parcel %s: %q", parcel, lines)
+	}
 }
 
 // holdKeys holds each call to the keys that operators gave it: after a reset that names it in NextKey it never
@@ -800,6 +828,7 @@ func (m *repairLife) hold() {
 		if len(m.done) != v.Attempt-1 {
 			m.lie("an order has another number of attempts than resets", "attempt %d, %d resets", v.Attempt, len(m.done))
 		}
+		m.holdLine(v, end.Parcel)
 		m.holdYes(v, end.Yes)
 		m.holdKeys(v)
 	})

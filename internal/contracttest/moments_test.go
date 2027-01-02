@@ -33,5 +33,5 @@ func TestTwoThingsAtOneMoment(t *testing.T) {
 			all.Add(life)
 		})
 	}
-	all.Report(t, lives.MomentStories())
+	all.Report(t, append(lives.MomentStories(), lives.WatcherStories()...))
 }

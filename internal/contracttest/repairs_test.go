@@ -33,5 +33,5 @@ func TestResetsUnderWorkersRepeatOnlyWhatTheyName(t *testing.T) {
 			all.Add(life)
 		})
 	}
-	all.Report(t, lives.RepairStories())
+	all.Report(t, append(lives.RepairStories(), lives.WatcherStories()...))
 }
