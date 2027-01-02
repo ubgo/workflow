@@ -77,6 +77,7 @@ type insideKid struct {
 	fails, waits bool // its first attempt fails; it waits for a signal first
 	shipped      int
 	resets       int
+	isCancelled  bool // somebody cancelled it alone
 }
 
 var insideGo = workflow.NewSignal[string]("go")
@@ -352,6 +353,7 @@ func (m *insideLife) act(a insideAct) {
 		err := m.st.Cancel(m.id)
 		m.locked(func() { m.isCancelled = m.isCancelled || err == nil })
 		note(err == nil, err)
+		m.holdRefusal(a, m.id, err)
 		return
 	}
 	n, v, ok := m.kidFor(a)
@@ -366,15 +368,19 @@ func (m *insideLife) act(a insideAct) {
 			m.resets(n, -1)
 		}
 		note(err == nil, err)
+		m.holdRefusal(a, v.Run, err)
 		return
 	}
 	switch a.what {
 	case insideCancelKid:
 		err := m.st.Cancel(v.Run)
+		m.locked(func() { m.kids[n].isCancelled = m.kids[n].isCancelled || err == nil })
 		note(err == nil, err)
+		m.holdRefusal(a, v.Run, err)
 	case insideSignal:
 		err := m.signal(v.Run)
 		note(err == nil, err)
+		m.holdRefusal(a, v.Run, err)
 	case insideReset:
 		m.resets(n, 1)
 		b, err := m.st.Begin(bg, journal.BeginRequest{Run: v.Run, Operator: true, Now: m.now()})
@@ -389,6 +395,7 @@ func (m *insideLife) act(a insideAct) {
 			m.resets(n, -1)
 		}
 		note(err == nil, err)
+		m.holdRefusal(a, v.Run, err)
 	case insideResetPlay:
 		var before int
 		m.locked(func() { before = m.kids[n].shipped })
@@ -400,7 +407,56 @@ func (m *insideLife) act(a insideAct) {
 			m.resets(n, -1)
 		}
 		note(did, err)
+		if !did {
+			m.holdRefusal(a, v.Run, err)
+		}
 	}
+}
+
+// holdRefusal holds an act that was refused to the reasons there are: the run ended, somebody else has it, and of a
+// reset of a child alone that the order took its end, or the end of the whole group.
+func (m *insideLife) holdRefusal(a insideAct, run workflow.RunID, err error) {
+	if err == nil {
+		return
+	}
+	isReset := a.what == insideReset || a.what == insideResetPlay
+	order, oerr := m.st.View(bg, m.id)
+	if errors.Is(oerr, journal.ErrNotFound) && run == m.id && errors.Is(err, journal.ErrNotFound) { // it has not begun
+		return
+	}
+	v, verr := m.st.View(bg, run)
+	if err := errors.Join(oerr, verr); err != nil {
+		m.Error(err)
+		return
+	}
+	switch {
+	case errors.Is(err, workflow.ErrRunEnded) && v.Status.Ended():
+	case isReset && errors.Is(err, journal.ErrLeaseLost):
+	case isReset && errors.Is(err, workflow.ErrMisuse) && (order.Status.Stopped() || tookEnd(order, run) || m.groupEnded(order)):
+	default:
+		m.locked(func() {
+			m.lie("an act is refused, and nothing stands against it", "%s, run %s, which is %s: %v", a.what, run, v.Status, err)
+		})
+	}
+}
+
+// tookEnd reports whether a wait of the order took an end of the child.
+func tookEnd(order journal.View, child workflow.RunID) bool {
+	return slices.ContainsFunc(order.Records, func(r journal.Record) bool {
+		return r.Kind == journal.KindSignal && strings.Contains(r.DeliveryID, string(child)) &&
+			slices.ContainsFunc(order.Records, func(by journal.Record) bool { return by.Took == r.Key })
+	})
+}
+
+// groupEnded reports whether every child has come to an end: the group closed then.
+func (m *insideLife) groupEnded(order journal.View) bool {
+	all := m.children()
+	for n := range all {
+		if !all[n].Status.Stopped() {
+			return false
+		}
+	}
+	return len(order.Children) == len(m.kids)
 }
 
 func (m *insideLife) resets(n, by int) { m.locked(func() { m.kids[n].resets += by }) }
@@ -548,21 +604,27 @@ func (m *insideLife) goesOn(err error) bool {
 		return true
 	case m.isCancelled && (errors.Is(err, workflow.ErrCancelled) || errors.Is(err, workflow.ErrRunEnded)):
 		return false
-	case errors.Is(err, workflow.ErrWaiting), errors.Is(err, journal.ErrLeaseLost), errors.Is(err, errDied):
+	case errors.Is(err, workflow.ErrWaiting), errors.Is(err, errDied):
+		return true
+	case errors.Is(err, journal.ErrLeaseLost) && (m.hasDied || m.isCancelled || m.wasReset()): // the child that it called was somebody's
 		return true
 	}
 	m.lie("an order ends on an error that nothing in it made", "%v", err)
 	return false
 }
 
+func (m *insideLife) wasReset() bool {
+	return slices.ContainsFunc(m.kids, func(k insideKid) bool { return k.resets > 0 })
+}
+
 // holdEnd holds an order that is done to what was done. m.mu is held.
 func (m *insideLife) holdEnd() {
-	if m.charged != 1 && !m.hasDied {
+	if m.charged < 1 || m.charged > 1 && !m.hasDied {
 		m.lie("an order is done, and its charge was not made once", "%d times", m.charged)
 	}
-	for n, times := range m.looked {
-		if times != 1 && !m.hasDied {
-			m.lie("a call of the body is made again, and no process died", "look%d, %d times", n, times)
+	for n := range m.looks {
+		if times := m.looked[n]; times < 1 || times > 1 && !m.hasDied {
+			m.lie("a call of the body was not made once", "look%d, %d times", n, times)
 		}
 	}
 	all := m.children()
@@ -575,7 +637,7 @@ func (m *insideLife) holdEnd() {
 		if k.shipped > 1+k.resets && !m.hasDied {
 			m.lie("a child ships again, and nobody reset it", "child %d: %d times, %d resets", n, k.shipped, k.resets)
 		}
-		if v := all[n]; !k.isHeard(n, heard, v) {
+		if v := all[n]; !k.isHeard(n, heard, v, m.isCancelled) {
 			m.lie("what an order heard of a child is not what the child came to", "child %d, shipped %d times: heard %+v, and it is %s", n, k.shipped, heard, v.Status)
 		}
 	}
@@ -616,14 +678,14 @@ func (s *insideStore) Settle(ctx context.Context, l journal.Lease, set journal.S
 
 // isHeard reports whether the order heard the last end of the child. An order that is done cancels its failed
 // children, with the error kept: such a one is told from one that an operator cancelled by what it shipped.
-func (k insideKid) isHeard(n int, heard workflow.ChildResult[string], v journal.View) bool {
+func (k insideKid) isHeard(n int, heard workflow.ChildResult[string], v journal.View, orderCancelled bool) bool {
 	switch heard.Status {
 	case workflow.StatusDone:
-		return v.Status == journal.RunDone && heard.Out == parcelOf(k.shipped, n)
+		return v.Status == journal.RunDone && k.shipped > 0 && heard.Out == parcelOf(k.shipped, n)
 	case workflow.StatusFailed:
 		return v.Status == journal.RunCancelled && v.Err != nil && k.fails && k.shipped == 1
 	}
-	return v.Status == journal.RunCancelled && string(heard.Status) == string(v.Status)
+	return v.Status == journal.RunCancelled && (k.isCancelled || orderCancelled) && string(heard.Status) == string(v.Status)
 }
 
 func parcelOf(shipped, n int) string { return fmt.Sprintf("parcel %d of child %d", shipped, n) }

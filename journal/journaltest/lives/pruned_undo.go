@@ -47,6 +47,7 @@ type prunedPart struct {
 type prunedUndoLife struct {
 	testing.TB
 	st       WordStore
+	begun    *begunRuns
 	r        *rand.Rand
 	id       workflow.RunID
 	parts    []*prunedPart
@@ -71,7 +72,9 @@ type prunedUndoLife struct {
 // deleted in the end.
 func PrunedUndo(t testing.TB, st WordStore, run workflow.RunID, seed int64) Life {
 	r := rand.New(rand.NewSource(seed))
-	m := &prunedUndoLife{TB: t, st: st, r: r, id: run, fails: r.Intn(3) == 0, refunds: map[string]bool{}, count: map[string]int{}}
+	begun := &begunRuns{InlineStore: st.InlineStore, all: map[workflow.RunID]bool{}}
+	st.InlineStore = begun
+	m := &prunedUndoLife{TB: t, st: st, begun: begun, r: r, id: run, fails: r.Intn(3) == 0, refunds: map[string]bool{}, count: map[string]int{}}
 	for range 1 + r.Intn(3) {
 		m.parts = append(m.parts, &prunedPart{byChild: r.Intn(2) == 0, next: r.Intn(4) == 0})
 	}
@@ -312,4 +315,23 @@ func (m *prunedUndoLife) finish() {
 	if m.isThere() {
 		m.lie("an order is never deleted", "it ended at %v, and its undo began: %v", m.ended, m.began)
 	}
+	for id := range m.begun.all {
+		if _, err := m.st.View(bg, id); !errors.Is(err, journal.ErrNotFound) {
+			m.lie("an order is deleted, and a child or an undo of it is left", "%s: %v", id, err)
+		}
+	}
+}
+
+// begunRuns notes each run that is begun: the order, its children, and the undos of both.
+type begunRuns struct {
+	journal.InlineStore
+	all map[workflow.RunID]bool
+}
+
+func (s *begunRuns) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
+	b, err := s.InlineStore.Begin(ctx, req)
+	if err == nil {
+		s.all[req.Run] = true
+	}
+	return b, err
 }
