@@ -99,7 +99,7 @@ var pointers = regexp.MustCompile(`0x[0-9a-fA-F]+`)
 func (r *Reporter) send(ctx context.Context, f Failure) {
 	defer func() {
 		if p := recover(); p != nil {
-			r.cfg.log(slog.LevelError, "sentry: sending a failure panicked", "run", f.Run, "panic", p)
+			r.cfg.log(ctx, slog.LevelError, "sentry: sending a failure panicked", "run", f.Run, "panic", p)
 		}
 	}()
 	client := r.hub.Client()
@@ -201,9 +201,9 @@ func clip(v string) string {
 
 // log writes one line. A log handler that panics loses that line alone: the failure is still
 // sent, and the process goes on.
-func (c config) log(level slog.Level, msg string, args ...any) {
+func (c config) log(ctx context.Context, level slog.Level, msg string, args ...any) {
 	defer func() { _ = recover() }()
-	c.logger.Log(context.Background(), level, msg, args...)
+	c.logger.Log(ctx, level, msg, args...)
 }
 
 // labels are the run's labels the options let through, read from the
@@ -218,7 +218,7 @@ func (r *Reporter) labels(ctx context.Context, f Failure) map[string]string {
 	}
 	info, err := c.readLabels(ctx, f)
 	if err != nil {
-		c.log(slog.LevelWarn, "sentry: reading the run's labels failed; sent without them", "run", f.Run, "err", err)
+		c.log(ctx, slog.LevelWarn, "sentry: reading the run's labels failed; sent without them", "run", f.Run, "err", err)
 		return nil
 	}
 	out := map[string]string{}
