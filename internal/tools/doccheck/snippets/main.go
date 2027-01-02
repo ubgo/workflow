@@ -181,6 +181,8 @@ func checkFile(w io.Writer, root, file string, sync bool) (int, error) {
 		want, err := region(filepath.Join(root, m[1]), m[2])
 		if err != nil {
 			report(at, "%s", err)
+			out = append(out, lines[i+1:end+1]...)
+			i = end
 			continue
 		}
 		got := lines[j+1 : end]
