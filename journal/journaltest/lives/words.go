@@ -1163,7 +1163,7 @@ func (d *dyingStore) isDead() bool {
 func (d *dyingStore) kill() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.left = 0
+	d.left = min(d.left, 0) // one that is dead already, and was met so, stays that
 }
 
 func (d *dyingStore) Begin(ctx context.Context, req journal.BeginRequest) (journal.Begun, error) {
