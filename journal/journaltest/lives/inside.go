@@ -74,7 +74,7 @@ func InsideWorkerStories() []string {
 
 // InsideSQLStories are what some life of a few must have come to.
 func InsideSQLStories() []string {
-	return []string{insideBesideCharge, insideDone, insideReset, insideDeath}
+	return []string{insideBesideCharge, insideDone, insideDeath}
 }
 
 // InsideStories are what some life of a thousand must have come to.

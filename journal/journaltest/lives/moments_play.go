@@ -476,6 +476,9 @@ func (m *momentLife) holdTimes(v journal.View) {
 			m.lie("a child that was done in time is not heard", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 		case isLate:
 			m.count[momentMissed]++
+			if plan := m.plan[p.item.Round]; !plan.detached && !plan.stubborn && !m.moved && p.at.Sub(r.WakeAt) > momentTime*m.unit {
+				m.lie("a child works on for long after its time was over", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
+			}
 		case !p.at.Before(r.WakeAt):
 			m.lie("a child that was done too late is heard", "%v: done at %v, and its time was over at %v", p.item, p.at, r.WakeAt)
 		case r.WakeAt.Sub(p.at) <= m.unit:
@@ -501,7 +504,11 @@ func (m *momentLife) undoes(o *momentRun, status journal.RunStatus, isSure bool)
 	switch {
 	case errors.Is(err, undo.ErrNotCovered):
 		if status == journal.RunDone {
-			if m.count[momentRefused]++; isSure {
+			isPruned := strings.Contains(err.Error(), "was pruned") // an older round of it
+			if isPruned {
+				m.count[momentPruned]++
+			}
+			if m.count[momentRefused]++; isSure && !isPruned {
 				m.lie("undo asks a person, and nothing is in doubt", "%v", err)
 			}
 		}

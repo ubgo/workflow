@@ -41,6 +41,7 @@ const (
 	momentLimit      = "the time of a whole order was over"
 	momentDone       = "an order came to its end"
 	momentUndone     = "an order that was done was given back whole"
+	momentPruned     = "~undo cannot see an older round, which was pruned"
 	momentRefused    = "~undo asks a person about an order that was done"
 )
 

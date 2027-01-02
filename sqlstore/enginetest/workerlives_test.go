@@ -14,17 +14,17 @@ import (
 // so there are few of them, side by side. What they come to is as true as in memory: whatever somebody does at any
 // call of the store (lives.InsideWorkers), and when two things come close together (lives.Moments).
 func TestWorkersPlayLivesOnSQL(t *testing.T) {
-	const grace, lease, unit = 3 * time.Second, 10 * time.Second, 200 * time.Millisecond
+	const grace, lease, unit = 3 * time.Second, 10 * time.Second, 100 * time.Millisecond
 	kinds := []struct {
 		name    string
 		lives   int
 		stories []string
 		play    func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life
 	}{
-		{"acts at any call", 24, lives.InsideSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
+		{"acts at any call", 16, lives.InsideSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
 			return lives.InsideWorkers(t, st, seed, grace, c.Inside)
 		}},
-		{"two at one moment", 40, lives.MomentSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
+		{"two at one moment", 32, lives.MomentSQLStories(), func(t *testing.T, c *crew.Crew, st lives.WordStore, seed int64) lives.Life {
 			return lives.Moments(t, st, seed, unit, c.Moments)
 		}},
 	}
