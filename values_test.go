@@ -92,6 +92,7 @@ func TestDecodeRule(t *testing.T) {
 		`{"Amount":1,"list":[{"region":"a"},{"Region2":1}]}`: "required field list[1].region is missing",
 		`{"Amount":1,"byKey":{"k":{}}}`:                      "required field byKey[k].region is missing",
 		`{"Amount":null}`:                                    "required field Amount is missing", // null reads as zero, so it counts as missing
+		`null`:                                               "required field Amount is missing", // as good as {}: the value is no pointer
 		`{"Amount":1,"one":{"region":null}}`:                 "required field one.region is missing",
 		`{"Amount":1,"N":300}`:                               "cannot unmarshal number 300",
 		`{"Amount":"1"}`:                                     "cannot unmarshal string",

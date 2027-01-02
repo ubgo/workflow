@@ -26,12 +26,12 @@ const (
 	requiredValue = "required"
 )
 
-// decodeSaved reads plain saved bytes into v.
+// decodeSaved reads plain saved bytes into v, a pointer to the value.
 func decodeSaved(b []byte, v any) error {
 	if err := unmarshal(b, v); err != nil {
 		return err
 	}
-	return checkRequired(b, reflect.TypeOf(v))
+	return checkRequired(b, reflect.TypeOf(v).Elem()) // a null for the value itself is no nil pointer
 }
 
 // checkRequired reports a required field of t that the JSON lacks.
