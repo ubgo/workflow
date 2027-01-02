@@ -80,7 +80,29 @@ It speaks for the whole action, and in a plain job for the whole body. After the
 
 The library never says `Permanent` for you. When an action starts another run, waits for it and returns its error as it is, `IsPermanent` is false in the flow, also when that run was refused and did nothing: the action may have charged before. When you know that the action did nothing itself, put `Permanent` around the error, but only when `IsPermanent` is true for it: a run that timed out may have done its work.
 
-When an action did its work and its result cannot be saved, for example a number that is `NaN` or text that is not valid UTF-8, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken.
+When an action did its work and its result cannot be saved, for example a number that is `NaN` or text that is not valid UTF-8, the call fails with [`ErrUnsaved`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables) and `IsPermanent` is false: the money was taken. No other try follows.
+
+### The key service is away when the work is done
+
+There is one case in which finished work is done again. When you [encrypt the payloads](secrets.md#encrypt-the-payloads) and the codec cannot seal a result, the library has no answer to save. That may pass, so **with a `Retry` the action runs again**, like after any failed try. Without one the call fails with `ErrUnsaved`.
+
+The program lets the key service fail once, just after the payment, and counts what the provider took:
+
+```text
+a Retry, and the key is sent:
+  the action runs
+  the action runs
+  payments: 1 unsaved: false
+a Retry, and no key is sent:
+  the action runs
+  the action runs
+  payments: 2 unsaved: false
+no Retry:
+  the action runs
+  payments: 1 unsaved: true
+```
+
+So send the `CallKey` to the provider, as [a payment should](../guides/payment-provider.md), and a `Retry` is safe. When a provider takes no key and the work must not be done twice, leave the call without a `Retry`, and let a person look at the provider when it fails. A `Retry` on `Define` counts for that call too: give the call `Retry(RetryPolicy{})`, which is one try.
 
 A no speaks for its own call, not for the whole run. When a run was refused after it did other work that stands, `IsPermanent` is false for the error that `Call`, `Result` or `RunInline` gives, and the text says what may still stand. Who reads that asks `undo.Plan` first, and pays or gives back after that: [the steps](../libraries/undo.md#an-error-says-may-still-stand). An error of `Result` or `RunInline` that is no `*RunError`, such as one of the store or of the codec, says nothing of the run, and `IsPermanent` is false for it too. [Children](children.md#a-child-that-did-part-of-its-work) shows what a parent does then.
 

@@ -131,7 +131,7 @@ if err != nil {
 return journal.WithCodec(filestore.Dir(dir), encrypted), nil
 ```
 
-[codec.Encrypted](https://pkg.go.dev/github.com/ubgo/workflow/codec#Encrypted) wraps another codec, here the JSON one, and [journal.WithCodec](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec) gives it to a store. When a key service is away for a moment, the result of a call cannot be saved, and the call fails though its work was done: give it a `Retry`, and send its key. An encrypting codec needs two kinds of keys, and you may not use one secret for both:
+[codec.Encrypted](https://pkg.go.dev/github.com/ubgo/workflow/codec#Encrypted) wraps another codec, here the JSON one, and [journal.WithCodec](https://pkg.go.dev/github.com/ubgo/workflow/journal#WithCodec) gives it to a store. When a key service is away for a moment, the result of a call cannot be saved though its work was done. With a `Retry` the action then runs again, so send its key: [what happens with and without one](errors-and-retries.md#the-key-service-is-away-when-the-work-is-done). An encrypting codec needs two kinds of keys, and you may not use one secret for both:
 
 - **`Seal`** encrypts the payloads, with AES-256-GCM. Each secret has exactly 32 bytes.
 - **`Hash`** makes the short hashes by which inputs are compared and call keys are built. Each secret has at least 32 bytes. Without it, somebody with a copy of the store could test guesses: "is this the hash of maria?"

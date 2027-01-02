@@ -206,5 +206,5 @@ func run(ctx context.Context, w io.Writer) error {
 	fmt.Fprintln(w, "a plain job:")
 	out, err := workflow.RunInline(ctx, report(w), "may", workflow.Clock(clock.NewFake(start)))
 	fmt.Fprintln(w, "  result:", out, err)
-	return nil
+	return keyServiceAway(ctx, w)
 }

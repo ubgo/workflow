@@ -55,7 +55,7 @@ It returns [`ErrUnknownSignal`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-
 
 ## Postgres
 
-SQLite is a good database for one machine. Move to Postgres when a second machine should run the work, or when many processes write at once: SQLite has one writer at a time.
+SQLite is good for one machine. Move to Postgres when a second one should run the work, or when much is written at once: SQLite has [one writer at a time](workers.md#the-same-on-a-file).
 
 <!-- snippet: examples/production/main.go#postgres -->
 ```go

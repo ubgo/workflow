@@ -108,6 +108,12 @@ return shop(ctx, w, store.Backend())
 
 [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) creates the tables, whose names start with `flow_`. Nothing else does: without them a worker refuses to start. Run it as a step of your deploy, before the new workers start. A second call changes nothing, and several processes may call it at once.
 
+**Your own tables in the same file wait behind the worker.** SQLite lets one write in at a time and keeps no queue. A busy worker writes many times a second, so a write of your app may wait for seconds. When the `busy_timeout` is over, here 10 seconds, it fails with `SQLITE_BUSY` ("database is locked"). Nothing of it was saved, and the runs are not harmed. What to do:
+
+- Roll the transaction back and do all of it again, or set a longer `busy_timeout`.
+- If your app writes much beside a busy worker, keep its tables in a second file. Then a run cannot start in your own transaction any more: the [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox) does that job.
+- Or use [Postgres](production.md#postgres), where a write waits only for the rows it shares with others.
+
 ## Stop, and go on elsewhere
 
 On Monday Bob's card is charged, the run waits, and the process stops. The run is now rows in the file: its input, the saved charge, and what it waits for. A web process needs no worker to read it or to send it a signal:
