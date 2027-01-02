@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
 	"github.com/ubgo/workflow/journal"
@@ -278,47 +280,80 @@ func TestPruneReadsNoWholeTable(t *testing.T) {
 	}
 }
 
-// panicky is a log handler that panics, as code of the app's may.
-type panicky struct{ slog.Handler }
+// brokenClock is an app's clock (sqlstore.WithClock) that breaks once, when it is asked
+// for the left-th time. Zero: it works.
+type brokenClock struct {
+	clock.Clock
+	left   atomic.Int64
+	breaks func()
+}
 
-func (panicky) Enabled(context.Context, slog.Level) bool { return true }
+func (c *brokenClock) Now() time.Time {
+	if c.left.Load() > 0 && c.left.Add(-1) == 0 {
+		c.breaks()
+	}
+	return c.Clock.Now()
+}
 
-func (panicky) Handle(context.Context, slog.Record) error { panic("a broken handler") }
-
-// TestPanicInAWriteLetsGo: a panic inside a write of the store reaches the
-// caller, and leaves neither its transaction nor its place at the gate taken:
-// the next write goes on, with a pool of one.
+// TestPanicInAWriteLetsGo: what panics, or ends its goroutine, inside a read or a write
+// of the store reaches the caller, and leaves neither its transaction nor its place at
+// the gate taken: the next write goes on, with a pool of one. Here it is the app's clock,
+// at each place where a create and a claim ask it. A log handler that panics is caught
+// (TestABrokenLogHandlerStopsNoClaim).
 func TestPanicInAWriteLetsGo(t *testing.T) {
+	const broke = "a broken clock"
+	breaks := map[string]func(){"panic": func() { panic(broke) }, "goexit": runtime.Goexit}
 	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		loc := e.Loc(t)
-		s := e.Open(t, loc, sqlstore.WithLogger(slog.New(panicky{slog.DiscardHandler})))
-		s.DB().SetMaxOpenConns(1)
-		be := s.Backend()
-		nr := planRun()
-		if _, err := be.Create(ctx, nr); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.DB().ExecContext(ctx, "UPDATE "+e.Table(loc, "runs")+" SET state = "+ph(e, 1), []byte("not json")); err != nil {
-			t.Fatal(err)
-		}
-		got := make(chan any, 1)
-		go func() {
-			defer func() { got <- recover() }()
-			_, _, err := be.Claim(ctx, planClaim(1)) // logs the run it cannot read
-			got <- err
-		}()
-		select {
-		case p := <-got:
-			if p != "a broken handler" {
-				t.Fatalf("the claim gave %v, want the handler's panic", p)
-			}
-		case <-ctx.Done():
-			t.Fatal("the panic never reached the caller")
-		}
-		if _, err := be.Create(ctx, planRun()); err != nil {
-			t.Fatalf("a write after the panic: %v", err)
+		for how, breaks := range breaks {
+			t.Run(how, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				c := &brokenClock{Clock: clock.Real{}}
+				s := e.Open(t, e.Loc(t), sqlstore.WithClock(c))
+				s.DB().SetMaxOpenConns(1)
+				be := s.Backend()
+				inTx := 0 // how often it broke while a transaction had the one connection
+				c.breaks = func() {
+					inTx += s.DB().Stats().InUse
+					breaks()
+				}
+				create := func() error { _, err := be.Create(ctx, planRun()); return err }
+				claim := func() error { _, _, err := be.Claim(ctx, planClaim(1)); return err }
+				for name, call := range map[string]func() error{"create": create, "claim": claim} {
+					inTx = 0
+					for n := int64(1); ; n++ {
+						var err error
+						returned, got := false, make(chan any, 1)
+						c.left.Store(n)
+						go func() {
+							defer func() { got <- recover() }()
+							err = call()
+							returned = true
+						}()
+						var p any
+						select {
+						case p = <-got:
+						case <-ctx.Done():
+							t.Fatalf("%s, clock broken at place %d: it never ended", name, n)
+						}
+						if c.left.Swap(0) > 0 { // it asks the clock less than n times
+							if err != nil || !returned {
+								t.Fatalf("%s with a clock that works: %v, %v", name, p, err)
+							}
+							break
+						}
+						if returned || (how == "panic") != (p == broke) {
+							t.Fatalf("%s, clock broken at place %d: returned %v, recovered %v, %v", name, n, returned, p, err)
+						}
+						if err := create(); err != nil {
+							t.Fatalf("a write after the %s at place %d of a %s: %v", how, n, name, err)
+						}
+					}
+					if inTx == 0 {
+						t.Errorf("a %s never asks the clock inside a transaction: this test shows nothing", name)
+					}
+				}
+			})
 		}
 	})
 }
