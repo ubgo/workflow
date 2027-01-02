@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -20,6 +21,7 @@ import (
 	"github.com/ubgo/workflow/cron"
 	"github.com/ubgo/workflow/engine"
 	"github.com/ubgo/workflow/engine/backend"
+	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/memory"
 )
 
@@ -365,11 +367,99 @@ func plans(ctx context.Context, w io.Writer) error {
 	})
 }
 
+// snippet:held
+// Bill is money that a customer owes.
+type Bill struct {
+	Customer string `json:"customer"`
+	N        int    `json:"n"`
+}
+
+// customer is the limit key of all payments of one customer.
+func customer(b Bill) string { return "customer:" + b.Customer }
+
+// Payment takes the money of one bill. ReleaseWhileWaiting lets a hold reach the payments that
+// wait for their next try too. Without it they keep their place, and are tried all the same.
+func Payment(bank workflow.Action[Bill, string]) workflow.Flow[Bill, string] {
+	return workflow.Define("payment", func(ctx workflow.Ctx, b Bill) (string, error) {
+		return workflow.Do(ctx, "pay", bank, b, workflow.Retry(workflow.RetryPolicy{Initial: time.Hour, Max: time.Hour, Until: 72 * time.Hour}))
+	}).LimitBy(5, customer, workflow.ReleaseWhileWaiting())
+}
+
+// snippet:end
+
+// bank takes the money, once it is open.
+type bank struct {
+	*paper
+	open atomic.Bool
+}
+
+// Run implements workflow.Action.
+func (b *bank) Run(ctx context.Context, in Bill) (string, error) {
+	if !b.open.Load() {
+		return "", errors.New("the bank is closed")
+	}
+	return b.paper.Run(ctx, fmt.Sprintf("%s %d is paid", in.Customer, in.N))
+}
+
+func held(ctx context.Context, w io.Writer) error {
+	t := newTown(w, friday)
+	eng, clk, atBank := t.eng, t.clk, &bank{paper: t.paper}
+	payment := Payment(atBank)
+	if err := t.worker.Register(payment); err != nil {
+		return err
+	}
+	return t.work(ctx, func(ctx context.Context) error {
+		first, err := payment.Start(ctx, eng, Bill{"acme", 1})
+		if err != nil {
+			return err
+		}
+		if err := t.look(ctx, "the bank is closed: the first try of acme 1 fails"); err != nil {
+			return err
+		}
+		atBank.open.Store(true)
+
+		// snippet:hold
+		if err := eng.SetLimit(ctx, customer(Bill{Customer: "acme"}), backend.MaxRuns(0)); err != nil {
+			return err
+		}
+		// snippet:end
+		for _, b := range []Bill{{"acme", 2}, {"globex", 1}} {
+			if _, err := payment.Start(ctx, eng, b); err != nil {
+				return err
+			}
+		}
+		clk.Advance(5 * 24 * time.Hour)
+		if err := t.look(ctx, "acme is held for five days, and the bank is open"); err != nil {
+			return err
+		}
+
+		// snippet:letgo
+		if err := eng.SetLimit(ctx, customer(Bill{Customer: "acme"}), backend.MaxRuns(5)); err != nil {
+			return err
+		}
+		// snippet:end
+		if err := t.look(ctx, "acme may go on"); err != nil {
+			return err
+		}
+		row, err := eng.Get(ctx, first.Ref())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, "acme 1 is", row.Status)
+		// snippet:again
+		if err := eng.Reset(ctx, first.Ref(), journal.ResetRequest{From: "pay#0"}); err != nil {
+			return err
+		}
+		// snippet:end
+		return t.look(ctx, "acme 1 is reset from its call")
+	})
+}
+
 func run(ctx context.Context, w io.Writer) error {
 	for _, part := range []struct {
 		name string
 		fn   func(context.Context, io.Writer) error
-	}{{"outage", outage}, {"dst", dst}, {"overlap", overlap}, {"operate", operate}, {"limits", limits}, {"plans", plans}} {
+	}{{"outage", outage}, {"dst", dst}, {"overlap", overlap}, {"operate", operate}, {"limits", limits}, {"plans", plans}, {"held", held}} {
 		fmt.Fprintln(w, "==", part.name)
 		if err := part.fn(ctx, w); err != nil {
 			return fmt.Errorf("%s: %w", part.name, err)

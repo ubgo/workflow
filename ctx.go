@@ -541,7 +541,8 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 // children the loop is all there is.
 //
 // Some settings are right alone and wrong together. The table "What goes together" of
-// docs/concepts/giving-back.md has them. Those that lose money:
+// docs/concepts/giving-back.md has them, with what to do instead. These are all that lose
+// money or leave it with the wrong side:
 //
 //   - A long Until needs an action that looks first what is back already: a provider forgets a
 //     key, often after a day, and then the same key pays again.
@@ -552,6 +553,10 @@ func LastCall(ctx Ctx) (CallRef, bool) {
 //   - An Until that is worked out as a rest of a time must not be 0, which means no limit with
 //     Attempts. Without them it is refused, or gives one try when the policy has nothing else.
 //     Give -1.
+//   - A pause, or a hold of one key with Engine.SetLimit, that is longer than the Until: a call
+//     that had its first try fails after it with no other one. Reset it from that call.
+//   - A refund under a long Until that gets no answer is waiting and not failed for weeks. Let
+//     a Hook of the engine tell somebody at the tenth try, and at a clear no.
 //
 // To charge again after a refund, make an ordinary call: a CallRef of a call that was
 // itself made on such a Ctx fails the run with ErrMisuse, since an effect and what undid

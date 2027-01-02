@@ -69,3 +69,15 @@ acme exports
 acme exports
 globex exports
 # snippet:end
+== held
+# snippet:held
+-- the bank is closed: the first try of acme 1 fails
+(nothing)
+-- acme is held for five days, and the bank is open
+globex 1 is paid
+-- acme may go on
+acme 2 is paid
+acme 1 is failed
+-- acme 1 is reset from its call
+acme 1 is paid
+# snippet:end

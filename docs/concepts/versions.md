@@ -212,7 +212,48 @@ cora: 20 euros, 20 euros, 2000 cents, 2000 cents
 
 Every month costs 20 euros. Do not convert on `Info(ctx).PrevPin`, the version that the generation before was pinned to. Bolt's second and third month both have 1 there, so the price would be converted twice, and every later month would cost 0. Cora's third month has 2 there, and its state is still old.
 
-A generation gets its version when the one before calls `ContinueAsNew`, and not when it first does something. Say a run goes on as new each year, after the rent of December is paid on December 1. A deploy on December 15 is too late for it: the year that waits for January is there already. It keeps version 1 until the next December, and code that asks for the version follows the old rules until then. So if a price changes on a date, let the code ask for the date of the month it charges, not for the version.
+**Wait first, then go on.** A generation gets its version when the one before calls `ContinueAsNew`, and not when it first does something. So a long wait belongs before `ContinueAsNew`, and not at the top of the next generation:
+
+<!-- snippet: examples/versions/rent.go#rent -->
+```go
+// goesOnFirst is the wrong order: the next year begins at once, on the version of today, and
+// that one waits. A deploy in these twelve months reaches the rent after the next.
+func goesOnFirst(charge Charge, opts ...workflow.DefineOption) workflow.Flow[int, string] {
+	return workflow.Define("rent.late", func(ctx workflow.Ctx, y int) (string, error) {
+		if err := workflow.Sleep(ctx, "january", year); err != nil {
+			return "", err
+		}
+		if err := charge(ctx, y); err != nil {
+			return "", err
+		}
+		return "", workflow.Ref[int, string]("rent.late").ContinueAsNew(ctx, y+1)
+	}, opts...)
+}
+
+// waitsFirst is the right one: it charges, waits, and goes on when the next rent is due. So
+// start the first year when its rent is due, with At.
+func waitsFirst(charge Charge, opts ...workflow.DefineOption) workflow.Flow[int, string] {
+	return workflow.Define("rent", func(ctx workflow.Ctx, y int) (string, error) {
+		if err := charge(ctx, y); err != nil {
+			return "", err
+		}
+		if err := workflow.Sleep(ctx, "january", year); err != nil {
+			return "", err
+		}
+		return "", workflow.Ref[int, string]("rent").ContinueAsNew(ctx, y+1)
+	}, opts...)
+}
+```
+
+Both take a rent each January. Version 2 is deployed in the summer of 2028:
+
+<!-- snippet: examples/versions/output.txt#rent -->
+```text
+rent.late: 2028 by version 1, 2029 by version 1, 2030 by version 2
+rent: 2028 by version 1, 2029 by version 2, 2030 by version 2
+```
+
+In the first flow the year that waits for January 2029 was there already, so the deploy came too late for it. Even in the right order a price that changes on a date belongs to the date: let the code ask for the year it charges, not for the version.
 
 **A field that changes its type needs a new name.** In version 1 a course has one teacher, a text. Version 2 wants a list:
 

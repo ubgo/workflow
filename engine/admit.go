@@ -24,8 +24,16 @@ import (
 // ErrUnsupported when the backend has no limits (backend.CapLimits). It does not know
 // which keys LimitBy gives: a key with a typing error is saved, and limits nothing.
 //
-// To stop a key for a while and give it its number back, keep that number yourself, or read
-// it before: Backend().(backend.Limiter).Holding(ctx, key) returns what is set now.
+// To hold the work of one customer, give the flow a LimitBy with a key for each, and call
+// SetLimit(ctx, key, backend.MaxRuns(0)). A run that has its place goes on, with its next
+// tries too, unless the limit has workflow.ReleaseWhileWaiting: then each try needs the place
+// again and is held. Time limits go on during the hold, as under [Engine.Pause]: a call whose
+// RetryPolicy.Until passed since its first try fails when you let go, with no other try. So
+// look for the failed runs of that key then, and [Engine.Reset] each from its call, which gives
+// it the whole time again. A call with no try yet has lost nothing.
+//
+// To give the key its number back, keep that number yourself, or read it before:
+// Backend().(backend.Limiter).Holding(ctx, key) returns what is set now.
 func (e *Engine) SetLimit(ctx context.Context, key string, l backend.Limit) error {
 	if err := hostkit.HostCall(ctx, "SetLimit"); err != nil {
 		return err

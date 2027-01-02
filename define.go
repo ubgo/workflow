@@ -69,6 +69,9 @@ func (f defineFunc) defineOpt(s *flowSettings) { f(s) }
 // Two versions are two values of Define with one name, both given to the worker. Their input
 // types may differ: each run reads its saved input as the type of the body that runs it.
 // With [ContinueFrom] or [UpgradeFrom] a field that changes its type needs a new name.
+//
+// A run that goes on with ContinueAsNew can take a later version at that moment alone, and
+// only with ContinueFrom: so let it do its long waits before that call.
 func Version(n int) DefineOption {
 	return defineFunc(func(s *flowSettings) { s.version, s.versionSet = n, true })
 }
@@ -351,6 +354,11 @@ func (fl Flow[In, Out]) CheckSignal(name string, payload []byte) error {
 // the body does not see the number of records. At 2,000 records or 4 MiB the page of the
 // run warns. At engine.History (20,000 unless you set it) the run fails: that limit counts
 // the calls and the waits, and not the signals.
+//
+// Wait first and go on then, not the other way round. The next generation gets its version
+// at this moment, also when it begins with a wait of a year: a deploy in that year reaches it
+// only a generation later. So a flow that charges each January charges, sleeps until the next
+// one and then goes on as new.
 //
 // It returns an error only for misuse: a call in a Go branch, another flow, an
 // input that does not encode, or one that the running flow could not read, such as one

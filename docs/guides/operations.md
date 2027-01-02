@@ -230,7 +230,7 @@ QUEUE  QUEUED  DELAYED  RUNNING  WAITING  FAILED  CHANGED  OLDEST DUE           
        1       0        0        1        0       0        2027-01-04T12:00:00Z  false
 ```
 
-Runs that already hold a place keep it. `backend.MaxRuns(0)` lets nobody in, and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Only a [`MaxOf`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxOf) that answers for the key replaces it, at the next run. Write down that you changed it.
+Runs that already hold a place keep it. `backend.MaxRuns(0)` lets nobody in ([hold one customer](../concepts/schedules-and-limits.md#hold-the-payments-of-one-customer)), and [`backend.NoLimit`](https://pkg.go.dev/github.com/ubgo/workflow/engine/backend#pkg-variables) everybody. **The number stays** after a restart and after a deploy, also when the code says something else, until you set another one. Only a [`MaxOf`](https://pkg.go.dev/github.com/ubgo/workflow/engine#MaxOf) that answers for the key replaces it, at the next run. Write down that you changed it.
 
 ## Cancel
 

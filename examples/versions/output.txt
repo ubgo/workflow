@@ -27,6 +27,10 @@ a year later: changed, on version 2
 the right version 2, and a reset: waiting, on version 2
 {Pupil:ann Years:0 Teacher: Teachers:[ines]}
 # snippet:end
+# snippet:rent
+rent.late: 2028 by version 1, 2029 by version 1, 2030 by version 2
+rent: 2028 by version 1, 2029 by version 2, 2030 by version 2
+# snippet:end
 # snippet:decode
 {Token:tok_7 Max:0 Country:}
 # snippet:end

@@ -299,6 +299,72 @@ globex exports
 
 It is asked when a run is about to take its place, so a new plan counts from the next run on. A `Start` does not ask: with `SkipWhenFull` it goes by the last answer, and when no run of the customer is there it makes one, which asks. Give it to every worker, and keep it fast. If it fails, the last number stays, and it also stays when you take `MaxOf` out of the code. For a single change by hand of a key that no `MaxOf` answers there is [`SetLimit`](../guides/operations.md#change-a-limit).
 
+## Hold the payments of one customer
+
+A customer disputes a bill, and nothing more may be taken until that is settled. All others go on. [`Pause`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Engine.Pause) would stop the whole flow. So give the payments a limit with a key for each customer:
+
+<!-- snippet: examples/schedules-and-limits/main.go#held -->
+```go
+// Bill is money that a customer owes.
+type Bill struct {
+	Customer string `json:"customer"`
+	N        int    `json:"n"`
+}
+
+// customer is the limit key of all payments of one customer.
+func customer(b Bill) string { return "customer:" + b.Customer }
+
+// Payment takes the money of one bill. ReleaseWhileWaiting lets a hold reach the payments that
+// wait for their next try too. Without it they keep their place, and are tried all the same.
+func Payment(bank workflow.Action[Bill, string]) workflow.Flow[Bill, string] {
+	return workflow.Define("payment", func(ctx workflow.Ctx, b Bill) (string, error) {
+		return workflow.Do(ctx, "pay", bank, b, workflow.Retry(workflow.RetryPolicy{Initial: time.Hour, Max: time.Hour, Until: 72 * time.Hour}))
+	}).LimitBy(5, customer, workflow.ReleaseWhileWaiting())
+}
+```
+
+To hold Acme, let nobody in under its key. It works at once in every process, and stays after a restart:
+
+<!-- snippet: examples/schedules-and-limits/main.go#hold -->
+```go
+if err := eng.SetLimit(ctx, customer(Bill{Customer: "acme"}), backend.MaxRuns(0)); err != nil {
+	return err
+}
+```
+
+To let go, give the number back. `SetLimit` does not remember it:
+
+<!-- snippet: examples/schedules-and-limits/main.go#letgo -->
+```go
+if err := eng.SetLimit(ctx, customer(Bill{Customer: "acme"}), backend.MaxRuns(5)); err != nil {
+	return err
+}
+```
+
+<!-- snippet: examples/schedules-and-limits/output.txt#held -->
+```text
+-- the bank is closed: the first try of acme 1 fails
+(nothing)
+-- acme is held for five days, and the bank is open
+globex 1 is paid
+-- acme may go on
+acme 2 is paid
+acme 1 is failed
+-- acme 1 is reset from its call
+acme 1 is paid
+```
+
+**The time limits go on during the hold.** The `Until` of 72 hours counts from the first try. Acme 1 had that try before the hold, so its time was over after five days: it failed with no second try, though the bank was open. Acme 2 had no try yet and was paid. So after a hold look at the failed runs of that customer, and reset each from its call, which gives it the whole time again:
+
+<!-- snippet: examples/schedules-and-limits/main.go#again -->
+```go
+if err := eng.Reset(ctx, first.Ref(), journal.ResetRequest{From: "pay#0"}); err != nil {
+	return err
+}
+```
+
+Before such a reset, think of what the bank still knows: a try may have been paid with its answer lost, and after some days [the same key pays again](giving-back.md#what-goes-together). The `Timeout` of a `Wait` goes on too. A `Timeout` on `Define` is worse: it cancels the held run, and no reset brings that back.
+
 ## At most three calls to the bank
 
 A limit counts runs, and a run that waits for its place does nothing at all. To limit only the calls to one service, put the [`Do`](https://pkg.go.dev/github.com/ubgo/workflow#Do) in a small flow of its own, give that flow the limit, and [`Call`](https://pkg.go.dev/github.com/ubgo/workflow#Call) it. The rest of the big flow is then not held back. When its calls are tried again for long, add [`ReleaseWhileWaiting`](https://pkg.go.dev/github.com/ubgo/workflow#ReleaseWhileWaiting), or a few that fail [stop all others](giving-back.md#what-goes-together).

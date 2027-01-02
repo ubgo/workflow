@@ -238,7 +238,8 @@ func NoScheduler() Option { return optionFunc(func(o *options) { o.noScheduler =
 func KeptKeys(d time.Duration) Option { return optionFunc(func(o *options) { o.keptKeys = d }) }
 
 // Retention deletes runs that are done or cancelled when they ended longer ago than d, of
-// every flow and every program on the database: the shortest Retention among them counts.
+// every flow and every program on the same tables: the shortest Retention among them counts.
+// Two stores in one database with a sqlstore.WithTablePrefix each have a Retention each.
 // Set it in production: by default, and with 0 or less, runs are kept for ever and the
 // tables grow. The workers delete in small parts, every few minutes, and again after ten
 // seconds or more while some are left: 10,000 runs at a time, so never more than 1,000 a
