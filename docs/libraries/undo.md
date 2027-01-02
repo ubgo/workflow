@@ -120,7 +120,7 @@ A run that was refused after it did other work ends its error with that work: `;
 
 | It is in | So | Do this |
 |---|---|---|
-| `Effects`, not `Undone` | `Plan` knows of no end of a give-back. One may have begun | give it back with `Run`, **never by hand**: only `Run` asks again under the same key |
+| `Effects`, not `Undone` | `Plan` knows of no finished give-back. With `Began`, one may have worked | give it back with `Run`, **never by hand**: only `Run` asks again under the same key |
 | `Effects`, with `Stuck` | `Run` stops there | what `Stuck` says |
 | `Effects` and `Undone`, or `GivenBack` | it is back | nothing. With a `Doubt` it may be back twice: ask the provider |
 | `NotCovered` | nobody knows, or your list has no undo for it | what its `Why` says: mostly ask the provider, settle it by hand, and `Skip` it |
