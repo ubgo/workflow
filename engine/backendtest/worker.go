@@ -128,7 +128,7 @@ func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), o
 		return workflow.Define(name, func(workflow.Ctx, int) (int, error) { return 1, nil })
 	}
 	mine, theirs := quick("mine"), quick("theirs")
-	claims := &claims{Backend: be, none: make(chan struct{})}
+	claims := &claims{Backend: be, none: make(chan struct{}), news: &news}
 	eng, other := engine.New(claims, append(slices.Clone(opts), engine.Node("old"))...), engine.New(be, append(slices.Clone(opts), engine.Node("other"))...)
 	run := func(w *engine.Worker) chan error {
 		ended := make(chan error, 1)
@@ -166,6 +166,9 @@ func takeBack(t *testing.T, be backend.Backend, outlast func(workflow.RunRef), o
 		t.Fatal("a worker that drains still asks for runs")
 	}
 	next := start(mine, eng)
+	// one claim may have been under way before the run was there; the one after it was not
+	over := claims.over.Load() + 2
+	news.until(t, 20*time.Second, "a claim of the stopped worker beside a run that waits", func() bool { return claims.over.Load() >= over })
 	done("the other process's run", start(theirs, other))
 	if s := status(long); s != journal.RunRunning {
 		t.Errorf("the running step's run is %s while its worker drains, want running", s)
@@ -195,6 +198,8 @@ type claims struct {
 	backend.Backend
 	once sync.Once
 	none chan struct{}
+	over atomic.Int64 // claims that asked for no run and have returned
+	news *broadcast   // told of each of them
 }
 
 // Claim is the Claim of the backend. It closes none before the first that asks for
@@ -202,6 +207,7 @@ type claims struct {
 func (c *claims) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
 	if req.Max == 0 {
 		c.once.Do(func() { close(c.none) })
+		defer func() { c.over.Add(1); c.news.tell() }()
 	}
 	return c.Backend.Claim(ctx, req)
 }
