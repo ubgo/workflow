@@ -226,6 +226,10 @@ func (w *Worker) outside(ctx context.Context, keys []journal.LimitKey) (map[stri
 		if err != nil {
 			return nil, fmt.Errorf("HeldOutside(%s): %w", k.Key, err)
 		}
+		if n < 0 { // such as "in use, less my own", read at two moments: it must not raise the maximum
+			w.e.logf(slog.LevelWarn, "HeldOutside answered a number below 0, which counts as 0", "key", k.Key, "answer", n)
+			n = 0
+		}
 		out[k.Key] = n
 	}
 	return out, nil

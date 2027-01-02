@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -32,8 +33,11 @@ type Worker struct {
 	freed  *waker         // a pass ended, so a slot is free
 	looped *waker         // a loop step ended, or the loop parked (Idle)
 	stop   context.CancelCauseFunc
-	beaten time.Time      // when the loop last sent a heartbeat; its own
-	stuck  []scheduleName // whose tick failed, the one that waits longest first; the schedule round's own
+	beaten time.Time     // when the loop last sent a heartbeat; its own
+	claims again         // of the claim; the loop's own
+	ticks  again         // of the read of the due schedules; the schedule round's own
+	stuck  []stuckTick   // the schedules whose tick failed, the one that waits longest first; the schedule round's own
+	asked  atomic.Uint64 // the calls of Idle so far
 }
 
 type workerState struct {

@@ -147,7 +147,7 @@ func (w *Worker) turn(ctx context.Context) (found bool) {
 	// claim did not see
 	idle := w.state.running == 0
 	w.mu.Unlock()
-	n, ended, err := w.claim(ctx)
+	n, ended, err := w.claimAgain(ctx)
 	if err == nil {
 		w.beat(ctx)
 	}
@@ -162,6 +162,23 @@ func (w *Worker) turn(ctx context.Context) (found bool) {
 	w.mu.Unlock()
 	w.looped.notify()
 	return (n > 0 || ended) && !full
+}
+
+// claimAgain is claim, with a pause after one that failed.
+func (w *Worker) claimAgain(ctx context.Context) (n int, ended bool, err error) {
+	asked := w.asked.Load()
+	if w.claims.waits(asked) {
+		return 0, false, w.claims.err
+	}
+	n, ended, err = w.claim(ctx)
+	switch {
+	case err == nil:
+		w.claims = again{}
+	case ctx.Err() == nil:
+		w.claims.failed(err, w.e.opt.poll, asked)
+		w.lookAfter(w.claims.wait)
+	}
+	return n, ended, err
 }
 
 // claim takes due runs for the free slots and starts a pass for each. ended

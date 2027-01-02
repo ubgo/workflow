@@ -155,7 +155,9 @@ func Grace(d time.Duration) Option { return optionFunc(func(o *options) { o.grac
 // GiveBackDelay is how long a run waits before the next try when a worker had to
 // give it back: its codec could not work, a function of the app that sets a
 // limit failed, or the store refused. It keeps an outage from trying the same
-// run without a pause. 0 or less is the default, thirty seconds.
+// run without a pause. It is also the longest pause before a schedule whose tick failed is
+// tried again: the first is 100 ms, and each one after it twice as long. 0 or less is the
+// default, thirty seconds.
 func GiveBackDelay(d time.Duration) Option { return optionFunc(func(o *options) { o.giveBack = d }) }
 
 // MaxReclaims is how many crashes of a worker one call may live through. A call
@@ -351,6 +353,7 @@ func MaxOf(prefix string, fn func(ctx context.Context, key string) (backend.Limi
 // script that calls the same API. fn returns how many slots of a limit key are in use
 // outside, and they count as taken each time a run is about to be let in, so it must be
 // quick. When it fails, or has no answer within one Lease, no run with that key is let in.
+// A number below 0 counts as 0, and is logged.
 // A worker has one such function: of several HeldOutside the last one counts, so count
 // everything in it. A nil fn is skipped.
 //

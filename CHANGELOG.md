@@ -529,6 +529,11 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `sqlstore`, `memory`: a start with `SkipWhenFull` was judged by the saved maximum, which only the admission of a run renews. After a `MaxOf` had answered 0 for a key and its last run had ended, every `Start` of that key returned `ErrSkipped` for good, also when the answer was 5 again. Such a start makes its run now, and that run asks. And a release that changes the number in `LimitBy` counts for starts at once. Before, they went by the old one until a run of the key was let in.
 - `engine`: `Engine.Wait`, and with it `Result`, gives up a look at the run that gets no answer within one `Lease`, and looks again. On a connection that had died without a word it waited for the operating system to notice, which can take many minutes.
 - `sqlstore` on Postgres: a read that stops between two statements is ended after 10 seconds, as a write is. The snapshot of a dead worker kept vacuum from its work for hours. And a prune forgets old kept keys also while the children of some other pruned run have still to hear of it.
+- A schedule whose tick failed at once was tried again at every wake of the worker: on a busy one a hundred times a second, with a log line and a call of the failing service each time. Each schedule now has a pause of its own, 100 ms at first and twice as long after each failure, up to `GiveBackDelay`. A claim and a read of the due schedules that fail pause in the same way, up to one `Poll`.
+- `Worker.Start` waited for ever when the database gave no answer to the look for stranded runs. It gives up after one `Lease`: a worker without `StrictStrand` logs that and starts, a strict one returns the error.
+- A `HeldOutside` that answered a number below 0 let more runs in than the limit. It counts as 0 now, and is logged.
+- `sqlstore/outbox`: a relay whose pass failed tried again at each `Notify`. It waits a second now, or one poll when that is shorter.
+- `sqlstore/outbox`: on SQLite, a `Write` whose `ctx` ended in the middle could make SQLite roll back the whole transaction of the app. The statement runs to its end now, and a `ctx` that ended before it writes nothing.
 
 ## [0.3.0, every module] - not released yet
 

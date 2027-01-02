@@ -117,7 +117,10 @@ func Write[In, Out any](ctx context.Context, o *Outbox, tx *sql.Tx, fl workflow.
 		s.key, dbx.BoolInt(s.keepKey), dbx.Nanos(s.at), s.queue, s.priority, string(labels),
 		statusPending,
 	}, nowArgs, nowArgs)
-	_, err = tx.ExecContext(ctx, o.base.SQL(insertSQL(now)), args...)
+	if err := context.Cause(ctx); err != nil {
+		return "", fmt.Errorf("outbox: write: %w", err)
+	}
+	_, err = tx.ExecContext(o.base.Whole(ctx), o.base.SQL(insertSQL(now)), args...) // SQLite may roll back all of tx when it is cut off
 	if err != nil {
 		return "", fmt.Errorf("outbox: write: %w", err)
 	}

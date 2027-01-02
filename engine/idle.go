@@ -32,6 +32,7 @@ import (
 // then says that nobody started it. Do not move the clock during the call: a jump past the
 // lease of a run just claimed takes that lease away. With several workers use Engine.Idle.
 func (w *Worker) Idle(ctx context.Context) error {
+	w.asked.Add(1)
 	w.e.wake.notify()
 	_, err := w.idle(ctx)
 	return err
@@ -93,6 +94,11 @@ const idleAgain = 10 * time.Millisecond
 // for another is included. It waits also for a worker that was made and not
 // started yet.
 func (e *Engine) Idle(ctx context.Context) error {
+	e.mu.Lock()
+	for _, w := range e.workers {
+		w.asked.Add(1)
+	}
+	e.mu.Unlock()
 	for {
 		before := e.moves.Load()
 		e.wake.notify()

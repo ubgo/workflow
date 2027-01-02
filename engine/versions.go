@@ -47,6 +47,11 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 	if err != nil {
 		return nil, err
 	}
+	return e.strandedOf(vs), nil
+}
+
+// strandedOf are the stranded ones of vs (Stranded).
+func (e *Engine) strandedOf(vs []backend.VersionCount) []backend.VersionCount {
 	var out []backend.VersionCount
 	for _, v := range vs {
 		_, newest := e.bodies.newest(v.Flow)
@@ -54,7 +59,7 @@ func (e *Engine) Stranded(ctx context.Context) ([]backend.VersionCount, error) {
 			out = append(out, v)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // Unserved lists the versions whose oldest due run has waited longer than after
@@ -75,13 +80,18 @@ func (e *Engine) Unserved(ctx context.Context, after time.Duration) ([]backend.V
 	if err != nil {
 		return nil, err
 	}
+	return unservedOf(vs, now, after), nil
+}
+
+// unservedOf are the unserved ones of vs (Unserved).
+func unservedOf(vs []backend.VersionCount, now time.Time, after time.Duration) []backend.VersionCount {
 	var out []backend.VersionCount
 	for _, v := range vs {
 		if !v.Served && !v.OldestDue.IsZero() && now.Sub(v.OldestDue) >= after {
 			out = append(out, v)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // Lacked lists the runs that nobody opens for want of a key: they are due longer
@@ -113,12 +123,20 @@ func (e *Engine) lacked(ctx context.Context, l backend.NeedLister, after time.Du
 
 // strandCheck warns about stranded runs of the worker's flows and, under
 // StrictStrand, refuses to start (ErrWouldStrand). Unserved due runs are
-// logged too.
+// logged too. It only warns without StrictStrand, so a backend that gives no answer
+// within one lease does not keep that worker from its work.
 func (w *Worker) strandCheck(ctx context.Context) error {
-	st, err := w.e.Stranded(ctx)
-	if err != nil {
+	bctx, cancel := w.e.bounded(ctx)
+	defer cancel()
+	vs, err := call(bctx, w.e, "Versions", w.e.Versions)
+	switch {
+	case err != nil && bctx.Err() != nil && ctx.Err() == nil && !w.opt.strict:
+		w.e.logf(slog.LevelWarn, "the look for stranded runs had no answer within one lease; the worker starts without it", "err", err)
+		return nil
+	case err != nil:
 		return err
 	}
+	st := w.e.strandedOf(vs)
 	mine := w.served()
 	var bad []backend.VersionCount
 	for _, v := range st {
@@ -132,11 +150,7 @@ func (w *Worker) strandCheck(ctx context.Context) error {
 	if len(bad) > 0 && w.opt.strict {
 		return fmt.Errorf("%w: flow %s has %d live runs pinned to version %d and no body for it", ErrWouldStrand, bad[0].Flow, bad[0].Runs, bad[0].Pin)
 	}
-	un, err := w.e.Unserved(ctx, w.opt.unserved)
-	if err != nil {
-		return err
-	}
-	for _, v := range un {
+	for _, v := range unservedOf(vs, w.since, w.opt.unserved) {
 		w.logUnserved(v)
 	}
 	return nil

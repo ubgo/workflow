@@ -278,14 +278,19 @@ func (r *Relay) wakeCh() <-chan struct{} {
 	return r.wake
 }
 
+// failedPause is how long a relay leaves the database alone after a pass that failed.
+const failedPause = time.Second
+
 func (r *Relay) loop(ctx context.Context) {
 	defer close(r.done)
 	for {
 		wake := r.wakeCh()
+		next := r.poll
 		if _, err := r.Flush(ctx); err != nil && ctx.Err() == nil {
 			r.o.log.Error("outbox: relay pass failed", "error", err)
+			wake, next = nil, min(next, failedPause) // or a busy app would make it fail at each Notify
 		}
-		poll := r.o.clk.NewTimer(r.poll)
+		poll := r.o.clk.NewTimer(next)
 		select {
 		case <-ctx.Done():
 			poll.Stop()
