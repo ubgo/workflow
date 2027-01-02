@@ -54,7 +54,9 @@ func Store(s journal.InlineStore) InlineOption {
 // rehearsal is always a run of its own, never resumed and never found by a
 // real run; with RunIDOf, the name is only its label. It sleeps for nothing, and at a
 // wait for a signal that Answers gives no answer to it ends with ErrWaiting, whatever
-// the Timeout of the wait is: answer each signal to rehearse what comes after it.
+// the Timeout of the wait is: answer each signal to rehearse what comes after it. Only
+// beside a call that is between two tries, whose backoff is waited for, may a wait run
+// into its Timeout first.
 func DryRun() InlineOption {
 	return notInCheck{func(r *inlineRun) { r.dry = true }, "DryRun: " + checksRun}
 }
@@ -478,7 +480,7 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 		return false, nil
 	}
 	// A rehearsal waits for nobody, nor does it move a clock past a wait: the flow would hear of a
-	// timeout that nobody waited for.
+	// timeout that nobody waited for. But beside a call between two tries it goes on with time.
 	if _, moves := r.clock.(clock.Setter); (r.dry || r.durable && !moves) && !backoff {
 		return false, nil
 	}
