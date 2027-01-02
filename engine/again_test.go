@@ -222,6 +222,42 @@ func TestAFailedLookPausesUpToAPoll(t *testing.T) {
 	}
 }
 
+// An Idle that ended a pause leaves no look for the end of it: the test that called Idle may move its clock.
+func TestNoLookComesAfterIdleEndedThePause(t *testing.T) {
+	for _, method := range []string{"Claim", "FireDue"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, looks := &outage{}, &outage{isWell: true}
+				r := newRig(t)
+				eng := r.engineOn(&hooked{Backend: r.be, before: func(_ context.Context, m string) error {
+					if m == "Claim" {
+						_ = looks.try()
+					}
+					if m == method {
+						return f.try()
+					}
+					return nil
+				}}, engine.Poll(time.Hour))
+				w := eng.Worker()
+				if err := w.Register(workflow.Define("again-look", func(workflow.Ctx, string) (string, error) { return "", nil })); err != nil {
+					t.Fatal(err)
+				}
+				defer r.stoppable(w)()
+				during(20*time.Second, eng.Wake) // the pause is 12.8 s by now
+				f.mend()
+				if err := eng.Idle(r.ctx); err != nil {
+					t.Fatal(err)
+				}
+				n := looks.count()
+				during(9*time.Second, func() {}) // the worker of a rig lives for 30 s
+				if got := looks.count() - n; got != 0 {
+					t.Errorf("the worker looked %d times more, and nobody woke it", got)
+				}
+			})
+		})
+	}
+}
+
 // silentVersions is a backend whose Versions gets no answer, as on a connection that broke.
 type silentVersions struct{ *Backend }
 
@@ -249,11 +285,11 @@ func TestAStartDoesNotWaitForEverForTheVersions(t *testing.T) {
 				}
 				ctx, cancel := context.WithCancel(r.ctx)
 				defer cancel()
-				over := begin(ctx, w)
+				began, over := time.Now(), begin(ctx, w)
 				during(6*time.Second, func() {})
 				if isStrict {
-					if err := stopped(t, over); !errors.Is(err, context.DeadlineExceeded) {
-						t.Errorf("Start of a strict worker answers %v, want the time that was over", err)
+					if err := stopped(t, over); !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 6*time.Second {
+						t.Errorf("Start of a strict worker answers %v after %v, want the end of its time after one lease", err, time.Since(began))
 					}
 					return
 				}

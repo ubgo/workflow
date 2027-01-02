@@ -365,13 +365,12 @@ func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, 
 	rows, err := sc.FireDue(ctx, most)
 	if err != nil {
 		if ctx.Err() == nil {
-			w.ticks.failed(err, w.e.opt.poll, asked)
-			w.lookAfter(w.ticks.wait)
+			w.ticks.failed(err, w.e.opt.poll, asked, w.freed.notify)
 			w.e.logf(slog.LevelWarn, "fire due schedules failed", "err", err)
 		}
 		return false, err
 	}
-	w.ticks = again{}
+	w.ticks.worked()
 	turn := func(r backend.ScheduleRow) int {
 		return slices.IndexFunc(w.stuck, func(s stuckTick) bool { return s.scheduleName == nameOf(r) })
 	}
@@ -396,11 +395,12 @@ func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, 
 		var moved bool
 		err := guard("a schedule tick", func() (err error) { moved, err = w.e.fireOne(ctx, sc, r); return err })
 		if err != nil {
-			s.failed(err, w.e.opt.giveBack, asked)
-			now = append(now, s)
-			if !s.waitsForDeploy() {
-				w.lookAfter(s.wait)
+			look := w.freed.notify
+			if waitsForDeploy(err) {
+				look = nil
 			}
+			s.failed(err, w.e.opt.giveBack, asked, look)
+			now = append(now, s)
 			if ctx.Err() == nil {
 				w.e.logf(slog.LevelWarn, "schedule tick failed; it is tried again", "flow", r.Def.Flow, "schedule", r.Def.Name,
 					"tries", s.tries, "next_in", s.wait, "err", err)
@@ -415,11 +415,15 @@ func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, 
 	}
 	// one that had no turn, or waits, stays; one that is not due any more is forgotten, unless it may be behind the rows read
 	w.stuck = slices.DeleteFunc(w.stuck, func(s stuckTick) bool {
-		return tried[s.scheduleName] || !isDue[s.scheduleName] && len(rows) < most
+		gone := tried[s.scheduleName] || !isDue[s.scheduleName] && len(rows) < most
+		if gone {
+			s.stop()
+		}
+		return gone
 	})
 	w.stuck = append(w.stuck, now...)
 	for _, s := range w.stuck {
-		if !s.waitsForDeploy() {
+		if !waitsForDeploy(s.err) {
 			failed = errors.Join(failed, s.err)
 		}
 	}
@@ -428,9 +432,9 @@ func (w *Worker) fireDue(ctx context.Context, sc backend.Scheduler) (more bool, 
 
 func nameOf(r backend.ScheduleRow) scheduleName { return scheduleName{r.Def.Flow, r.Def.Name} }
 
-// waitsForDeploy says that no worker served the flow yet, as with a run that nobody
-// serves: an Idle does not wait for it.
-func (s stuckTick) waitsForDeploy() bool { return errors.Is(s.err, workflow.ErrUnsupported) }
+// waitsForDeploy reports whether a tick failed since no worker served the flow yet, as with
+// a run that nobody serves: an Idle does not wait for it.
+func waitsForDeploy(err error) bool { return errors.Is(err, workflow.ErrUnsupported) }
 
 // fireOne fires the ticks of one due schedule its misfire policy picks and
 // moves its next fire time past them. When somebody paused, deleted or changed the

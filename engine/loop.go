@@ -173,10 +173,9 @@ func (w *Worker) claimAgain(ctx context.Context) (n int, ended bool, err error) 
 	n, ended, err = w.claim(ctx)
 	switch {
 	case err == nil:
-		w.claims = again{}
+		w.claims.worked()
 	case ctx.Err() == nil:
-		w.claims.failed(err, w.e.opt.poll, asked)
-		w.lookAfter(w.claims.wait)
+		w.claims.failed(err, w.e.opt.poll, asked, w.freed.notify)
 	}
 	return n, ended, err
 }
