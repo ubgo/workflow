@@ -16,13 +16,15 @@ const (
 	linkedNow         = "a refund had its link only after a reset"
 	linkForgotten     = "a refund had no link any more after a reset"
 	linkOnCall        = "a child asked for the refund whose link comes or goes"
+	refusedOnceBack   = "a refund that had worked without its link was refused with it"
 	linkRefuses       = "a reset over a refund that had its link later was refused"
 )
 
 // linkLater is a life whose code forgot workflow.Compensating at a refund, before a reset or after
 // it. The other attempts send the same refund, under the same key and with its link: there is one
 // refund, and it is no work of the order in any attempt. A no answers every try under its key: none
-// of them did anything, and a refund that is sent after it is another one, under another key.
+// of them did anything, and a refund that is sent after it is another one, under another key. But
+// a no to a refund that the order was told of settles nothing: the bank has the money no more.
 type linkLater struct {
 	path     string // of the charge
 	from     int    // the first attempt of the order that has the link, or has it no more
@@ -53,7 +55,7 @@ func (m *wordLife) linkRefundLater(seed int64, byChild bool) {
 		m.refundsSay = []int{first, first, last}
 	}
 	l.forgets = draw(2) == 1
-	m.isScripted, m.named, m.linkLater = true, l.from, l
+	m.isScripted, m.named, m.linkLater, m.heard = true, l.from, l, map[string]bool{}
 	s.what, s.kid, s.back, s.backBy, s.backOnce, s.backDone, s.retry = stepRefunds, nil, true, "", false, false, false
 	m.top.steps, m.top.job, m.top.end = m.top.steps[:1], false, "no"
 	if (seed+seed/orders)%2 == 0 {
@@ -87,7 +89,17 @@ func (m *wordLife) refundLinked(ctx workflow.Ctx, at place, s wordStep, call wor
 		m.doubt(path, withoutLink)
 	}
 	refund := bankAct{name: refundLinkedLater, provider: provider{true, func(ctx context.Context, _ string) (string, error) {
-		back, said := m.giveBack(s.id+" "+callKey(ctx), path, of)
+		key := s.id + " " + callKey(ctx)
+		wasHeard := m.heard[key]
+		back, said := m.giveBack(key, path, of)
+		if wasHeard && errors.Is(said, errNo) {
+			if hasLink && !l.isLinked { // to the library the charge may be back, and the refund stands beside it
+				m.doubt(path, withoutLink)
+				m.count[refusedOnceBack]++
+			}
+			return back, said
+		}
+		m.heard[key] = m.heard[key] || said == nil
 		l.isNo = errors.Is(said, errNo)
 		l.isLinked = !l.isNo && (hasLink || l.isLinked && callKey(ctx) == l.key)
 		l.key = callKey(ctx)

@@ -70,10 +70,11 @@ type wordBank struct {
 	next       map[int]int // by attempt: what the bank says to the first request of it, nil for whatever comes
 	undos      bool        // a key that it refused once it refuses for good, as two may ask with it at one time
 	refused    map[string]bool
-	refundSays *int   // what it says to the next refund, nil for whatever comes
-	refundsSay []int  // the same for the refunds to come, one after the other
-	beside     func() // what another process does while the bank has the next request of an undo
-	mute       bool   // many a refund is not made and gets no answer
+	heard      map[string]bool // by key: refunds that were made and told of, which the bank refuses after that; nil in most groups
+	refundSays *int            // what it says to the next refund, nil for whatever comes
+	refundsSay []int           // the same for the refunds to come, one after the other
+	beside     func()          // what another process does while the bank has the next request of an undo
+	mute       bool            // many a refund is not made and gets no answer
 	// unclear: something happened of which the library cannot know how it ended, or that
 	// it may be careful about. It must still never say that nothing stands when something
 	// does, but "maybe" is an honest answer.
@@ -293,6 +294,10 @@ func (b *wordBank) giveBack(key, path string, of func() []*charge) (string, erro
 		x, b.refundsSay = b.refundsSay[0], b.refundsSay[1:]
 	}
 	again := b.refunds[key]
+	if again && x == refundRefused && b.heard[key] { // this bank has nothing to give back any more
+		b.say("  refund of %s: refused, since it is back", path)
+		return "", errNo
+	}
 	if b.refused[key] {
 		b.say("  refund of %s: refused, as before", path)
 		return "", errNo
