@@ -119,7 +119,7 @@ func (g *gate) leave() {
 	defer g.mu.Unlock()
 	g.in--
 	if g.rest != nil {
-		g.rest.busy += time.Since(g.began)
+		g.rest.busy += g.rest.now().Sub(g.began)
 	}
 	g.admit()
 }
@@ -158,7 +158,7 @@ func (g *gate) admit() {
 func (g *gate) letIn(t *ticket) {
 	g.in++
 	if g.rest != nil {
-		g.began = time.Now()
+		g.began = g.rest.now()
 	}
 	close(t.turn)
 }
@@ -166,7 +166,7 @@ func (g *gate) letIn(t *ticket) {
 // isResting reports whether the gate rests now. It lets in the oldest urgent transaction
 // then, and has admit called at the end of the rest; mu is held, and no transaction is in.
 func (g *gate) isResting() bool {
-	left := g.rest.left(time.Now())
+	left := g.rest.left()
 	if left == 0 {
 		return false
 	}

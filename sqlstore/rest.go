@@ -20,21 +20,24 @@ import "time"
 const (
 	restEvery = 1900 * time.Millisecond
 	restFor   = 105 * time.Millisecond // the longest sleep of SQLite's busy handler, and a little
-	// restShare: a store rests when it held the lock for one part in so many since the
-	// moment before.
+	// restShare: a store rests when its writes took one part in so many of the time since
+	// the moment before. Their wait for the lock counts too, or none of many processes
+	// that together keep the file busy would rest.
 	restShare    = 4
 	urgentWithin = 3 * restFor
 )
 
 // rest is when a store on SQLite rests. The gate's lock guards it.
 type rest struct {
+	now    func() time.Time
 	moment int64         // the moment judged last, counted in restEvery since 1970
 	until  time.Time     // when the rest of that moment ends; zero: there is none
-	busy   time.Duration // how long this store was writing since that moment
+	busy   time.Duration // how long this store wrote, or waited for the lock in others' hands, since then
 }
 
 // left is how long the store has to rest from now on, 0 when it may write.
-func (r *rest) left(now time.Time) time.Duration {
+func (r *rest) left() time.Duration {
+	now := r.now()
 	if m := now.UnixNano() / int64(restEvery); m != r.moment {
 		isBusy := r.busy >= restEvery/restShare
 		r.moment, r.busy, r.until = m, 0, time.Time{}
