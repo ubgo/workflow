@@ -70,7 +70,7 @@ func (c slowCodec) Marshal(ctx context.Context, i journal.CodecInfo, v any) ([]b
 // Once its ctx has ended, RunInline waits ten seconds more for a call of its store or its
 // codec, and no longer. While its ctx lives it waits as long as they take.
 func TestRunInlineLeavesASilentStore(t *testing.T) {
-	const ever = 1000 * time.Hour
+	const ever = 5 * time.Minute // longer than any case waits
 	for _, c := range []struct {
 		name  string
 		on    string
@@ -84,7 +84,7 @@ func TestRunInlineLeavesASilentStore(t *testing.T) {
 		{"the codec", "Marshal", ever, true, false, time.Minute},
 		{"a slow save is waited for", "Put", 5 * time.Second, true, true, time.Minute},
 		{"a slow end is waited for", "Settle", 5 * time.Second, true, true, time.Minute},
-		{"nobody stops it", "Put", time.Hour, false, true, 10 * time.Hour},
+		{"nobody stops it", "Put", ever, false, true, 2 * ever},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
