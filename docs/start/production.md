@@ -55,7 +55,7 @@ It returns [`ErrUnknownSignal`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-
 
 ## Postgres
 
-SQLite is good for one machine. Move to Postgres when a second one should run the work, or when much is written at once: SQLite has [one writer at a time](workers.md#the-same-on-a-file).
+SQLite is good for one machine. Move to Postgres when a second one should run the work, or when much is written at once: SQLite has [one writer at a time](workers.md#the-same-on-a-file). If you stay on SQLite and your app writes to the same file, open it with `_pragma=busy_timeout(10000)`: a write of yours may wait for about two seconds behind a busy worker.
 
 <!-- snippet: examples/production/main.go#postgres -->
 ```go

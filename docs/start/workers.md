@@ -108,9 +108,46 @@ return shop(ctx, w, store.Backend())
 
 [`Migrate`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore#Store.Migrate) creates the tables, whose names start with `flow_`. Nothing else does: without them a worker refuses to start. Run it as a step of your deploy, before the new workers start. A second call changes nothing, and several processes may call it at once.
 
-**Your own tables in the same file wait behind the worker.** SQLite lets one write in at a time and keeps no queue. A busy worker writes many times a second, so a write of your app may wait for seconds. When the `busy_timeout` is over, here 10 seconds, it fails with `SQLITE_BUSY` ("database is locked"). Nothing of it was saved, and the runs are not harmed. What to do:
+**Your own tables in the same file wait behind the worker.** SQLite lets one write in at a time and keeps no queue: a connection that finds the file busy sleeps up to 100 ms and tries again. A busy worker writes many times a second, so every 1.5 seconds it stops writing for a tenth of a second. Your app's write gets in then, so it may wait for about two seconds. A worker that keeps the file busy all the time is 7 to 9 % slower for it, an idle one is not. What to do:
 
-- Roll the transaction back and do all of it again, or set a longer `busy_timeout`.
+- Set `busy_timeout` to 10 seconds on every handle that writes to the file, as above: `_pragma=busy_timeout(10000)`. That is time for several such pauses, also on a slow machine. SQLite's own default is 0, and then a write that finds the file busy fails at once.
+- When that time is over, the write fails with `SQLITE_BUSY` ("database is locked"). Nothing of it was saved, and the runs are not harmed. Roll the transaction back and do all of it again:
+
+<!-- snippet: examples/workers/main.go#app-write -->
+```go
+// appWrite runs fn in a transaction of the app's own, and all of it again when the
+// SQLite file was busy for the whole busy_timeout.
+func appWrite(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
+	once := func() error {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback() // after a commit it does nothing
+		if err := fn(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	for try := 1; ; try++ {
+		err := once()
+		var sqliteErr interface{ Code() int }
+		busy := errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == 5 // SQLITE_BUSY
+		if !busy || try == 5 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(try) * 50 * time.Millisecond):
+		}
+	}
+}
+```
+
+- Keep your own transactions short. While one is open and has written, every worker waits for it.
+- Do not open the file with `_txlock=immediate` for the store. Its reads then take the write lock too, and your writes wait longer.
+- Several programs on one file pause at the same moments of the machine's clock. When single writes take longer than about a tenth of a second, the pauses may not meet, and your app may wait longer.
 - If your app writes much beside a busy worker, keep its tables in a second file. Then a run cannot start in your own transaction any more: the [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox) does that job.
 - Or use [Postgres](production.md#postgres), where a write waits only for the rows it shares with others.
 

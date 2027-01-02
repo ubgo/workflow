@@ -79,16 +79,26 @@
 // statements against both; an app that must stay on an older version gives the
 // store a *sql.DB of its own.
 //
-// SQLite has one write lock for a file, and no line for it: who finds it taken sleeps and
-// tries again. A busy worker takes it many times a second, each time for a moment, so a write
-// of the app's own on the same file may wait long for its turn. When busy_timeout is over, it
-// fails with SQLITE_BUSY. Give it more time, or roll its transaction back and do the whole of
-// it again: nothing of it was saved. An app with many writes of its own beside a busy worker
-// keeps its tables in another SQLite file, or uses Postgres, where a write waits only for the
-// rows it shares with others. With _txlock=immediate the store's own reads take that lock
-// too. When one is refused, the pass ends, and its run goes on after the engine's
-// GiveBackDelay. With two files a run can no longer start in the app's own transaction:
-// package outbox does that job.
+// SQLite has one write lock for a file, and no line for it: who finds it taken sleeps, up
+// to 100 ms, and tries again. A busy worker takes it many times a second, each time for a
+// moment. So that a write of the app's own on the same file gets its turn, a busy store
+// writes nothing for a tenth of a second every 1.5 seconds; only lease renewals, and
+// writes that are nearly out of time, go on. That makes a store that is busy all the time 7
+// to 9 % slower, and an idle one not at all. The app's write may still wait for about two
+// seconds: give each handle that writes to the file busy_timeout(10000). When that is over,
+// the write fails with SQLITE_BUSY. Roll its transaction back then and do the whole of it
+// again: nothing of it was saved.
+//
+// The stores of several processes pause at the same moments of the machine's clock. Writes
+// that take longer than such a pause, of the app or of a store, make the waits longer.
+// With _txlock=immediate the store's own reads take the lock too, so the app waits longer:
+// do not set it for the store's handle. When such a read is refused, the pass ends, and its
+// run goes on after the engine's GiveBackDelay.
+//
+// An app with many writes of its own beside a busy worker keeps its tables in another
+// SQLite file, or uses Postgres, where a write waits only for the rows it shares with
+// others. With two files a run can no longer start in the app's own transaction: package
+// outbox does that job.
 //
 // Lease ends and due times are read from the database's clock, so workers whose
 // own clocks differ do not take each other's runs.

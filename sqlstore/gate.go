@@ -119,7 +119,7 @@ func (g *gate) leave() {
 	defer g.mu.Unlock()
 	g.in--
 	if g.rest != nil {
-		g.rest.busy += g.rest.now().Sub(g.began)
+		g.rest.wrote(g.rest.now().Sub(g.began))
 	}
 	g.admit()
 }
