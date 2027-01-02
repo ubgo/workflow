@@ -383,17 +383,19 @@ func (st *RunState) offerUntaken(moved []*Stored, took map[string]Record) {
 
 // dropOffers takes back what was offered and never read, as an answer to one wait or a signal that
 // an earlier reset offered: after a reset with DropSignals a new wait with SinceReached waits for
-// a new one. A signal that a wait which stays open may take keeps its offer.
+// a new one. A signal that a wait which stays has taken, or may take, keeps its offer.
 func (st *RunState) dropOffers() {
 	var stays []string
+	isTaken := map[string]bool{}
 	for _, c := range st.Calls {
+		isTaken[c.Record.Took] = true
 		if r := c.Record; r.Status == StatusWaiting && (r.Kind == KindWait || r.Kind == KindSelect) {
 			stays = append(stays, r.signalNames()...)
 		}
 	}
 	for i, s := range st.Signals {
 		r := s.Record
-		if _, internal := AddressOf(r.ID); internal || !r.Offered || slices.Contains(stays, r.ID) {
+		if _, internal := AddressOf(r.ID); internal || !r.Offered || isTaken[r.Key] || slices.Contains(stays, r.ID) {
 			continue
 		}
 		r.Offered = false

@@ -246,3 +246,46 @@ func TestAResetThatDropsSignalsTakesBackAnUnreadOffer(t *testing.T) {
 		})
 	}
 }
+
+// The reset that drops signals comes after the wait that took the yes, and the wait stays. So the
+// yes is still its own, and a later reset from before that wait offers it again.
+func TestAResetThatDropsSignalsLeavesATakenOneItsOffer(t *testing.T) {
+	ok := workflow.NewSignal[string]("ok")
+	look := plainAct("look", func(_ context.Context, in string) (string, error) { return in, nil })
+	fl := workflow.Define("ask", func(ctx workflow.Ctx, in string) (string, error) {
+		if _, err := workflow.Do(ctx, "look", look, in); err != nil {
+			return "", err
+		}
+		says, err := workflow.Wait(ctx, "answer", ok, workflow.SinceReached())
+		if err != nil {
+			return "", err
+		}
+		return workflow.Do(ctx, "after", look, says)
+	}, workflow.Accepts(ok))
+	st := journal.NewMemoryJournal()
+	run := func() (string, error) {
+		return workflow.RunInline(bg, fl, "x", workflow.Store(st), workflow.RunIDOf("r"))
+	}
+	if _, err := run(); !errors.Is(err, workflow.ErrWaiting) {
+		t.Fatalf("setting: the run waits for its answer, and ended with %v", err)
+	}
+	if _, err := st.Deliver(bg, "r", journal.Record{ID: "ok", Output: []byte(`"yes"`), Codec: journal.JSONCodec, DeliveryID: "d1"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); out != "yes" || err != nil {
+		t.Fatalf("setting: the wait takes the yes: %q, %v", out, err)
+	}
+	for _, req := range []journal.ResetRequest{{From: "look#0"}, {From: "after#0", DropSignals: true}, {From: "look#0"}} {
+		b, err := st.Begin(bg, journal.BeginRequest{Run: "r", Operator: true, Now: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Now, req.Inline = time.Now(), true
+		if _, err := st.Reset(bg, "r", b.Lease, req); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := run(); out != "yes" || err != nil {
+			t.Errorf("after the reset from %s, drop signals %v, the run has %q, %v, want the yes that it took", req.From, req.DropSignals, out, err)
+		}
+	}
+}
