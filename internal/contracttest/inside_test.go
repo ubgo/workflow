@@ -3,7 +3,6 @@
 package contracttest
 
 import (
-	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,9 +22,7 @@ func TestActsInsideAPassChangeNothingElse(t *testing.T) {
 	for seed := range int64(10000) {
 		synctest.Test(t, func(t *testing.T) {
 			all.Add(lives.Inside(t, wordStore(true), "o", seed, 5*time.Second))
-			over, cancel := context.WithTimeout(t.Context(), time.Minute) // the watchers of a pass see its end at their next tick
-			defer cancel()
-			<-over.Done()
+			untilAllSaw(t)
 		})
 	}
 	all.Report(t, lives.InsideStories())

@@ -3,6 +3,7 @@
 package contracttest
 
 import (
+	"context"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -30,8 +31,17 @@ func TestActsAtAnyCallOfAWorkerChangeNothingElse(t *testing.T) {
 			life := lives.InsideWorkers(t, c.Words(db.Inline()), seed, grace, c.Inside)
 			synctest.Wait() // nobody is in the middle of an act
 			c.GoHome()
+			untilAllSaw(t)
 			all.Add(life)
 		})
 	}
 	all.Report(t, lives.InsideWorkerStories())
+}
+
+// untilAllSaw waits until nothing of a life is left in its bubble: the watchers of a pass see its end at their next
+// tick, and a try that was cut off goes on for a while.
+func untilAllSaw(t *testing.T) {
+	over, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	<-over.Done()
 }

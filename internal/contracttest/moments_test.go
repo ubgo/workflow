@@ -29,7 +29,7 @@ func TestTwoThingsAtOneMoment(t *testing.T) {
 			life := lives.Moments(t, c.Words(db.Inline()), seed, time.Second, c.Moments)
 			synctest.Wait()
 			c.GoHome()
-			synctest.Wait() // the tries that were cut off are over too
+			untilAllSaw(t)
 			all.Add(life)
 		})
 	}
