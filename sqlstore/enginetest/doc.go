@@ -19,7 +19,7 @@
 //	                                      noderows
 //	Dead workers and cancelled runs       dead deadtree cancel cancelfilter cancelledread manychildren
 //	Limits of runs, and who gets a slot   limitorder limitwake largecap firstkey swapkeys fiftyworkers live scale
-//	                                      limitmodel
+//	                                      limitmodel limitcrowd
 //	Buckets of package ratelimit          buckets observe
 //	Children and groups                   fanout groups groupparts spawnlease startagain replaced
 //	                                      endedkids keptstart
