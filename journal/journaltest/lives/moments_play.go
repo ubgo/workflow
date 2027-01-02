@@ -77,7 +77,7 @@ func (m *momentLife) changeRelease(to int) error {
 	m.starting.Lock()
 	defer m.starting.Unlock()
 	m.locked(func() {
-		m.moved = true
+		m.moved = len(m.released) > 0 // the first one takes over from nobody
 		if m.release = to; to == 0 {
 			m.release = 1 + len(m.released)%3
 		}
@@ -455,6 +455,9 @@ func (m *momentLife) holdTimes(v journal.View) {
 		var key string
 		if r.ID != "ship" || r.Kind != journal.KindCall {
 			continue
+		}
+		if !m.moved {
+			m.count[momentTimed]++
 		}
 		isLate := r.Status == journal.StatusFailed && r.Err != nil && strings.Contains(r.Err.Code, "timeout")
 		if r.Status == journal.StatusDone {

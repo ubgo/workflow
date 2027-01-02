@@ -40,6 +40,7 @@ const (
 	momentRepaired   = "a failed order was repaired from its child"
 	momentCut        = "a try was cut off in a branch, and did its work all the same"
 	momentLimit      = "the time of a whole order was over"
+	momentTimed      = "a call of a child was held to its time on both sides, since no worker was replaced"
 	momentDone       = "an order came to its end"
 	momentUndone     = "an order that was done was given back whole"
 	momentPruned     = "~undo cannot see an older round, which was pruned"
@@ -50,7 +51,7 @@ const (
 func MomentStories() []string {
 	out := []string{
 		momentHeard, momentMissed, momentBehind, momentLetterLate, momentCarried, momentNewRound, momentMidCharge,
-		momentAgain, momentGone, momentKept, momentTogether, momentRepaired, momentCut, momentLimit, momentDone, momentUndone,
+		momentAgain, momentGone, momentKept, momentTogether, momentRepaired, momentCut, momentLimit, momentTimed, momentDone, momentUndone,
 	}
 	out = append(out, momentActs...)
 	for _, p := range WorkerPoints() {
