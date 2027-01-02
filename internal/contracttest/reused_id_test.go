@@ -25,21 +25,35 @@ func (r refundOf) Run(ctx context.Context, id string) (string, error) {
 	return "", r.b.Undo(ctx, "", id)
 }
 
-// lame is a till that cannot give back: its undo gets no answer before anything was done.
-type lame struct{ *till }
+// asked is a till that notes when it is asked to give back: after the undo marked the order, and
+// before the undo run is over.
+type asked struct {
+	*till
+	isDown bool // it gets no answer before anything was done
+	when   *time.Time
+}
 
-func (lame) Undo(context.Context, string, string) error { return errors.New("the till is down") }
+func (a asked) Undo(ctx context.Context, in, id string) error {
+	*a.when = time.Now()
+	if a.isDown {
+		return errors.New("the till is down")
+	}
+	return a.till.Undo(ctx, in, id)
+}
 
-// endAndDelete cancels the order, does what is done between, and deletes n of the runs that had ended by
-// then: all that ended later stays, as with a prune of what is older than a month.
-func endAndDelete(t *testing.T, db *memory.Backend, n int, between func()) {
+// endAndDelete cancels the order, does what is done between, and deletes n of the runs that are older than
+// the time which that gives back, zero for the end of the order: all that ended later stays, as with a
+// prune of what is older than a month.
+func endAndDelete(t *testing.T, db *memory.Backend, n int, between func() time.Time) {
 	t.Helper()
 	ctx := t.Context()
 	if _, err := db.Cancel(ctx, "o"); err != nil {
 		t.Fatal(err)
 	}
 	ended := time.Now()
-	between()
+	if at := between(); !at.IsZero() {
+		ended = at
+	}
 	if _, err := db.Prune(ctx, backend.PruneRequest{Before: ended, N: n}); err != nil {
 		t.Fatal(err)
 	}
@@ -92,19 +106,15 @@ func holdOldID(t *testing.T, keyed, deep bool, first string) {
 		return err
 	}
 	play()
-	endAndDelete(t, db, 1000, func() {
-		var err error
-		switch first {
-		case "done":
-			err = undoNow(b)
-		case "failed":
-			if undoNow(lame{b}) == nil {
-				t.Fatal("setting: the undo at a till that is down went through")
-			}
+	endAndDelete(t, db, 1000, func() (when time.Time) { // the order ages from its undo, whose run stays
+		if first == "after the prune" {
+			return when
 		}
-		if err != nil {
-			t.Fatal(err)
+		isDown := first == "failed"
+		if err := undoNow(asked{b, isDown, &when}); (err != nil) != isDown {
+			t.Fatalf("setting: the undo of the old order: %v, and the till is down %v", err, isDown)
 		}
+		return when
 	})
 	b.note("the order is deleted, and its id begins another one")
 	play()
@@ -166,7 +176,7 @@ func TestAChildOfADeletedOrderIsNotUndoneBesideANewOne(t *testing.T) {
 				if err != nil || len(v.Children) != 1 || b.has[0].back != 1 {
 					t.Fatalf("setting: %v, children %v, back %d times", err, v.Children, b.has[0].back)
 				}
-				endAndDelete(t, db, 1, func() {}) // the prune is cut off before it comes to the child
+				endAndDelete(t, db, 1, func() time.Time { return time.Time{} }) // the prune is cut off before it comes to the child
 				kid := v.Children[0].Run
 				if _, err := st.View(ctx, kid); err != nil {
 					t.Fatalf("setting: the child went with its order: %v", err)
