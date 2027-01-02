@@ -43,16 +43,34 @@ type Crew struct {
 	lease time.Duration
 	at    func(lives.InsidePoint)
 	defs  []workflow.Definition
+	hangs bool
 
-	mu  sync.Mutex   // guards now
-	now *workerStore // the backend of the worker that lives
-	all sync.WaitGroup
+	mu   sync.Mutex     // guards now and hung
+	now  *workerStore   // the backend of the worker that lives
+	hung []*workerStore // those whose calls hung, and may be at work again
+	all  sync.WaitGroup
+	late atomic.Int64 // the calls that came to the store after their worker had given up on them
 }
 
 // New makes a crew with nobody at work yet, whose workers have these times.
 func New(t testing.TB, db Store, grace, lease time.Duration) *Crew {
 	return &Crew{t: t, db: db, eng: engine.New(db, engine.StartOnly(), engine.Logger(nil)), grace: grace, lease: lease}
 }
+
+// Hangs lets a life have the calls of a worker hang for longer than its lease, while another one works. It needs a
+// real clock: a pass saves under its lock, and no time passes in a bubble while another goroutine waits for that.
+func (c *Crew) Hangs() { c.hangs = true }
+
+// canHang is what a life calls for that, nil when it may not.
+func (c *Crew) canHang() func() time.Duration {
+	if !c.hangs {
+		return nil
+	}
+	return c.hang
+}
+
+// Late is how many calls came to the store after their worker had given up on them.
+func (c *Crew) Late() int64 { return c.late.Load() }
 
 // Words is the store as the lives read it, which is st with a cancel by the operator.
 func (c *Crew) Words(st journal.InlineStore) lives.WordStore {
@@ -70,7 +88,7 @@ func (c *Crew) Inside(at func(lives.InsidePoint)) lives.InsideHost {
 // Moments is the host of lives.Moments.
 func (c *Crew) Moments(at func(lives.InsidePoint)) lives.MomentHost {
 	c.at = at
-	return lives.MomentHost{Start: c.order, Release: c.release, Die: c.die, Letter: c.letter, Repair: c.reset, Prune: c.prune}
+	return lives.MomentHost{Start: c.order, Release: c.release, Die: c.die, Letter: c.letter, Repair: c.reset, Prune: c.prune, Hang: c.canHang()}
 }
 
 // Repairs is the host of lives.Repairs.
@@ -81,7 +99,7 @@ func (c *Crew) Repairs(at func(lives.InsidePoint)) lives.RepairHost {
 			h, err := order.Start(c.t.Context(), c.eng, 0)
 			return h.Ref().ID, err
 		},
-		Release: c.release, Die: c.die, Say: c.letter, Job: c.job,
+		Release: c.release, Die: c.die, Say: c.letter, Job: c.job, Hang: c.canHang(),
 		Plan: func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error) {
 			return c.eng.PlanReset(c.t.Context(), workflow.RunRef{ID: run}, req)
 		},
@@ -157,6 +175,9 @@ func (c *Crew) release(defs ...workflow.Definition) error {
 	if c.now != nil {
 		c.now.stop()
 	}
+	for _, old := range c.hung {
+		old.stop()
+	}
 	c.defs = defs
 	return c.next()
 }
@@ -164,7 +185,7 @@ func (c *Crew) release(defs ...workflow.Definition) error {
 // next begins a worker, in an engine of its own as in a process of its own. c.mu is held.
 func (c *Crew) next() error {
 	ctx, stop := context.WithCancel(c.t.Context())
-	be := &workerStore{Store: c.db, at: c.at, stop: stop}
+	be := &workerStore{Store: c.db, at: c.at, stop: stop, all: &c.all, late: &c.late}
 	w := engine.New(be, engine.Lease(c.lease), engine.Grace(c.grace), engine.Logger(nil)).Worker()
 	if err := w.Register(c.defs...); err != nil {
 		stop()
@@ -191,10 +212,27 @@ func (c *Crew) die() {
 	}
 }
 
+// hang has the calls of the worker reach the store only after so long, and their answers too. The worker knows
+// nothing of it, and may give up on them. Another one begins beside it, and both work from then on.
+func (c *Crew) hang() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	long := 2 * c.lease
+	c.now.hang(long)
+	c.hung = append(c.hung, c.now)
+	if err := c.next(); err != nil {
+		c.t.Error(err)
+	}
+	return long
+}
+
 // GoHome ends the last worker, and waits for all there were.
 func (c *Crew) GoHome() {
 	c.mu.Lock()
 	c.now.end()
+	for _, old := range c.hung {
+		old.end()
+	}
 	c.mu.Unlock()
 	c.all.Wait()
 }
@@ -208,6 +246,35 @@ type workerStore struct {
 	at     func(lives.InsidePoint)
 	stop   context.CancelFunc
 	isDead atomic.Bool
+	all    *sync.WaitGroup
+	late   *atomic.Int64
+
+	mu   sync.Mutex    // guards gate
+	gate chan struct{} // nil, or closed when its calls get through again
+}
+
+func (b *workerStore) hang(d time.Duration) {
+	gate := make(chan struct{})
+	b.mu.Lock()
+	b.gate = gate
+	b.mu.Unlock()
+	time.AfterFunc(d, func() { close(gate) })
+}
+
+// waits waits for a line that hangs. late is not nil when ctx ended first: it is closed when the line is there again.
+func (b *workerStore) waits(ctx context.Context) (late <-chan struct{}) {
+	b.mu.Lock()
+	gate := b.gate
+	b.mu.Unlock()
+	if gate == nil {
+		return nil
+	}
+	select {
+	case <-gate:
+		return nil
+	case <-ctx.Done():
+		return gate
+	}
 }
 
 func (b *workerStore) Has(c backend.Capability) bool { return hasAll(b.Store, c) }
@@ -222,8 +289,9 @@ func (b *workerStore) end() {
 	b.stop()
 }
 
-// around makes one call, with somebody acting before and after it.
-func around[T any](b *workerStore, before, after lives.InsidePoint, call func() (T, error)) (out T, err error) {
+// around makes one call, with somebody acting before and after it. When the worker gives up on a call that hangs, the
+// call comes to the store all the same, later.
+func around[T any](ctx context.Context, b *workerStore, before, after lives.InsidePoint, call func(context.Context) (T, error)) (out T, err error) {
 	act := func(p lives.InsidePoint) error {
 		if p != "" && !b.isDead.Load() {
 			b.at(p)
@@ -236,10 +304,23 @@ func around[T any](b *workerStore, before, after lives.InsidePoint, call func() 
 	if err := act(before); err != nil {
 		return out, err
 	}
-	out, err = call()
+	var none T
+	if late := b.waits(ctx); late != nil {
+		b.all.Add(1)
+		go func() {
+			defer b.all.Done()
+			<-late
+			b.late.Add(1)
+			_, _ = call(context.WithoutCancel(ctx))
+		}()
+		return none, context.Cause(ctx)
+	}
+	out, err = call(ctx)
 	if died := act(after); died != nil {
-		var none T
 		return none, died // the answer never came
+	}
+	if b.waits(ctx) != nil {
+		return none, context.Cause(ctx)
 	}
 	return out, err
 }
@@ -250,20 +331,20 @@ type claimAnswer struct {
 }
 
 func (b *workerStore) Claim(ctx context.Context, req backend.ClaimRequest) ([]backend.Claimed, []journal.Change, error) {
-	took := func() (claimAnswer, error) {
+	took := func(ctx context.Context) (claimAnswer, error) {
 		runs, changes, err := b.Store.Claim(ctx, req)
 		return claimAnswer{runs, changes}, err
 	}
-	out, err := around(b, lives.BeforeBegin, lives.AfterBegin, took)
+	out, err := around(ctx, b, lives.BeforeBegin, lives.AfterBegin, took)
 	return out.runs, out.changes, err
 }
 
 func (b *workerStore) Snapshot(ctx context.Context, run workflow.RunID) (journal.Snapshot, error) {
-	return around(b, "", lives.AfterRead, func() (journal.Snapshot, error) { return b.Store.Snapshot(ctx, run) })
+	return around(ctx, b, "", lives.AfterRead, func(ctx context.Context) (journal.Snapshot, error) { return b.Store.Snapshot(ctx, run) })
 }
 
 func (b *workerStore) Put(ctx context.Context, run workflow.RunID, l journal.Lease, recs ...journal.Record) error {
-	_, err := around(b, lives.BeforePut, lives.AfterPut, func() (bool, error) { return true, b.Store.Put(ctx, run, l, recs...) })
+	_, err := around(ctx, b, lives.BeforePut, lives.AfterPut, func(ctx context.Context) (bool, error) { return true, b.Store.Put(ctx, run, l, recs...) })
 	if errors.Is(err, journal.ErrWithdrawn) {
 		b.at(lives.Withdrawn)
 	}
@@ -271,11 +352,11 @@ func (b *workerStore) Put(ctx context.Context, run workflow.RunID, l journal.Lea
 }
 
 func (b *workerStore) Settle(ctx context.Context, l journal.Lease, s journal.Settlement) ([]journal.Change, error) {
-	return around(b, lives.BeforeSettle, lives.AfterSettle, func() ([]journal.Change, error) { return b.Store.Settle(ctx, l, s) })
+	return around(ctx, b, lives.BeforeSettle, lives.AfterSettle, func(ctx context.Context) ([]journal.Change, error) { return b.Store.Settle(ctx, l, s) })
 }
 
 func (b *workerStore) Renew(ctx context.Context, run workflow.RunID, l journal.Lease, d time.Duration) (bool, error) {
-	return around(b, lives.BeforeRenew, lives.AfterRenew, func() (bool, error) { return b.Store.Renew(ctx, run, l, d) })
+	return around(ctx, b, lives.BeforeRenew, lives.AfterRenew, func(ctx context.Context) (bool, error) { return b.Store.Renew(ctx, run, l, d) })
 }
 
 type admitAnswer struct {
@@ -284,7 +365,7 @@ type admitAnswer struct {
 }
 
 func (b *workerStore) Admit(ctx context.Context, a backend.Admission) (bool, []journal.Change, error) {
-	out, err := around(b, lives.BeforeAdmit, lives.AfterAdmit, func() (admitAnswer, error) {
+	out, err := around(ctx, b, lives.BeforeAdmit, lives.AfterAdmit, func(ctx context.Context) (admitAnswer, error) {
 		isIn, changes, err := b.Store.Admit(ctx, a)
 		return admitAnswer{isIn, changes}, err
 	})
@@ -292,9 +373,9 @@ func (b *workerStore) Admit(ctx context.Context, a backend.Admission) (bool, []j
 }
 
 func (b *workerStore) Create(ctx context.Context, runs ...backend.NewRun) ([]backend.Created, error) {
-	return around(b, "", "", func() ([]backend.Created, error) { return b.Store.Create(ctx, runs...) })
+	return around(ctx, b, "", "", func(ctx context.Context) ([]backend.Created, error) { return b.Store.Create(ctx, runs...) })
 }
 
 func (b *workerStore) Deliver(ctx context.Context, run workflow.RunID, sig journal.Record) ([]journal.Change, error) {
-	return around(b, "", "", func() ([]journal.Change, error) { return b.Store.Deliver(ctx, run, sig) })
+	return around(ctx, b, "", "", func(ctx context.Context) ([]journal.Change, error) { return b.Store.Deliver(ctx, run, sig) })
 }

@@ -49,6 +49,10 @@ func (m *momentLife) act(a insideAct) {
 	case insideDeath:
 		m.locked(func() { m.moved = true })
 		m.host.Die()
+	case lifeHang:
+		m.locked(func() { m.moved = true })
+		long := m.host.Hang()
+		m.locked(func() { m.hangs = time.Now().Add(long) })
 	case momentRelease:
 		err = m.changeRelease(0)
 	case momentPrune:
@@ -227,7 +231,7 @@ func (m *momentLife) play() {
 			for _, n := range m.shipping {
 				isQuiet = isQuiet && n == 0
 			}
-			if isQuiet = isQuiet && m.charging == 0; !isQuiet {
+			if isQuiet = isQuiet && m.charging == 0 && time.Now().After(m.hangs); !isQuiet {
 				quiet = 0
 			}
 			if isQuiet {

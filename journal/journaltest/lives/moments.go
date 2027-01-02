@@ -21,6 +21,7 @@ const (
 	momentPrune   = "ended runs are pruned"
 	momentStart   = "a customer orders again under the key"
 	momentLetter  = "a letter comes"
+	lifeHang      = "the calls of a worker hang for longer than its lease, and another one works beside it"
 )
 
 var momentActs = []string{momentRelease, momentRelease, momentPrune, momentStart, momentStart, momentLetter, insideDeath, insideCancel}
@@ -62,8 +63,11 @@ func MomentStories() []string {
 
 // MomentSQLStories are what some life of a few must have come to.
 func MomentSQLStories() []string {
-	return []string{momentMissed, momentAgain, momentGone, momentRepaired, momentDone, momentUndone, momentRelease, momentPrune, insideDeath}
+	return []string{momentMissed, momentAgain, momentGone, momentRepaired, momentDone, momentUndone, momentRelease, momentPrune, insideDeath, lifeHang}
 }
+
+// HangStories are what some life must have come to where the calls of a worker hang.
+func HangStories() []string { return []string{lifeHang} }
 
 const (
 	orderAfterPrune  = "after a prune"
@@ -80,7 +84,8 @@ type MomentHost struct {
 	Die     func()
 	Letter  func(run workflow.RunID, s workflow.Signal[int], n int) error
 	Repair  func(run workflow.RunID, from string) error
-	Prune   func() error // all that ended before now
+	Prune   func() error         // all that ended before now
+	Hang    func() time.Duration // nil, or has the calls of the worker hang for so long, and another one works beside it
 }
 
 // MomentState is what an order knows at each round, and returns at its end.
@@ -168,7 +173,8 @@ type momentLife struct {
 	fault    string
 	how      string
 	count    map[string]int
-	isOver   bool // nobody acts any more
+	isOver   bool      // nobody acts any more
+	hangs    time.Time // until then the calls of a worker hang
 }
 
 var momentLetters = workflow.NewSignal[int]("letter")
@@ -213,7 +219,10 @@ func Moments(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 	m.say("seed %d: the key is kept: %v; rounds %+v; the new release takes over: %v; "+
 		"letters %v, and the end after %d; acts %+v; the customer orders once more: %q; an order has %v",
 		seed, m.keep, m.plan, m.carries, m.letters, m.tail, m.acts, m.later, m.limit)
-	m.host = host(m.at)
+	if m.host = host(m.at); m.host.Hang != nil {
+		m.acts[0].what = lifeHang
+		m.say("and %s, at %s", lifeHang, m.acts[0].point)
+	}
 	m.play()
 	m.stop()
 	m.mu.Lock() // somebody may still be in the middle of an act

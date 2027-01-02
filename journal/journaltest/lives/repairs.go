@@ -58,7 +58,7 @@ func RepairStories() []string {
 
 // RepairSQLStories are what some life of a few must have come to.
 func RepairSQLStories() []string {
-	return []string{repairOfFailed, repairNewKey, repairSameKey, repairLost, repairNoStart, repairUndone, repairReset, insideDeath}
+	return []string{repairOfFailed, repairNewKey, repairSameKey, repairLost, repairNoStart, repairUndone, repairReset, insideDeath, lifeHang}
 }
 
 // RepairHost plays the order by workers, as an engine does, which call at around each call of their backend.
@@ -66,6 +66,7 @@ type RepairHost struct {
 	Start   func(order workflow.Flow[int, RepairEnd]) (workflow.RunID, error)
 	Release func(defs ...workflow.Definition) error
 	Die     func()
+	Hang    func() time.Duration // nil, or has the calls of the worker hang for so long, and another one works beside it
 	Say     func(run workflow.RunID, s workflow.Signal[int], n int) error
 	Plan    func(run workflow.RunID, req journal.ResetRequest) (journal.ResetPlan, error)
 	Reset   func(run workflow.RunID, req journal.ResetRequest) error
@@ -125,6 +126,7 @@ type repairLife struct {
 	answers int                          // the yeses said so far
 	done    map[int]journal.ResetRequest // the resets, by the attempt that each began
 	isOver  bool
+	hangs   time.Time // until then the calls of a worker hang
 	log     []string
 	fault   string
 	how     string
@@ -168,7 +170,10 @@ func Repairs(t testing.TB, st WordStore, seed int64, unit time.Duration, host fu
 	}
 	m.say("seed %d: works for %v; refused first %v; the starts %v, and %d tries fail after one; only a later yes: %v; acts %+v",
 		seed, m.takes, m.noes, m.replies, m.trips, m.since, m.acts)
-	m.host = host(m.at)
+	if m.host = host(m.at); m.host.Hang != nil {
+		m.acts[0].what = lifeHang
+		m.say("and %s, at %s", lifeHang, m.acts[0].point)
+	}
 	m.play()
 	m.locked(func() { m.isOver = true })
 	close(m.over)
@@ -403,6 +408,9 @@ func (m *repairLife) at(p InsidePoint) {
 		switch a.what {
 		case insideDeath:
 			m.host.Die()
+		case lifeHang:
+			long := m.host.Hang()
+			m.locked(func() { m.hangs = time.Now().Add(long) })
 		case repairReset:
 			did = m.reset()
 		case repairAnswer:
@@ -646,7 +654,7 @@ func (m *repairLife) play() {
 		isOver := false
 		switch v.Status {
 		case journal.RunDone:
-			if m.locked(func() { isOver = m.working == 0 && m.fault == "" }); isOver && m.areStopped(v) {
+			if m.locked(func() { isOver = m.working == 0 && m.fault == "" && time.Now().After(m.hangs) }); isOver && m.areStopped(v) {
 				if quiet++; quiet == 2 && m.seeds[0]%2 == 0 && m.reset() {
 					quiet = 0
 				}
