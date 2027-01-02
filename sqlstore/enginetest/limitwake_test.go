@@ -119,6 +119,30 @@ func TestRefusedWaiterPassesTheWakeOn(t *testing.T) {
 	})
 }
 
+// TestAWaiterPastItsTimeoutPassesTheSlotOn: the timeout of the first waiter ended before it
+// was due, so it may ask again at any time. It is offered the free slot, and ends before its
+// admission. The next waiter gets the slot then.
+func TestAWaiterPastItsTimeoutPassesTheSlotOn(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newWakeRig(t, e)
+		h := r.holder("other", "plan", "plan")
+		last := lastWaiter(r, "plan")
+		q := "UPDATE " + e.Table(r.loc, "runs") + " SET recheck_at = wake_at - 1000000000 WHERE flow = 'plan' AND id <> " + ph(e, 1)
+		if _, err := r.s.DB().ExecContext(r.ctx, q, string(last)); err != nil {
+			t.Fatal(err)
+		}
+		r.settle(h, doneSettle)
+		cs := r.claim(10, "plan")
+		if len(cs) != 1 || cs[0].Row.ID == last {
+			t.Fatalf("setting: a claim took %d waiters for one slot, want the first", len(cs))
+		}
+		r.settle(cs[0], journal.Settlement{Status: journal.RunFailed, Err: &journal.SavedError{Msg: "its time is over"}})
+		if cs := r.claim(10, "plan"); len(cs) != 1 || !r.admit(cs[0], "ws") {
+			t.Errorf("a claim took %d runs, want the last waiter, for the free slot", len(cs))
+		}
+	})
+}
+
 // TestUnservedWaitersHideNoOther: waiters no live worker serves
 // stand first in line for a key; a freed slot still reaches the waiter behind
 // them that a worker does serve.

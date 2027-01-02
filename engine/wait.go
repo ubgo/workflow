@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -33,7 +34,7 @@ func (e *Engine) Get(ctx context.Context, ref workflow.RunRef) (backend.RunRow, 
 //
 // The progress is opened through the engine's Codec, as a result is. When that does
 // not work, since a key is missing or a key service is away, Progress is nil and the
-// log says why; the rest is there.
+// log says why, once a minute at most for all runs; the rest is there.
 func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInfo, error) {
 	row, err := lookup.Run(ctx, e.be, ref)
 	if err != nil {
@@ -45,10 +46,33 @@ func (e *Engine) Info(ctx context.Context, ref workflow.RunRef) (workflow.RunInf
 			if ctx.Err() != nil {
 				return workflow.RunInfo{}, context.Cause(ctx)
 			}
-			e.logf(slog.LevelWarn, "the progress of a run does not open", "run", row.ID, "flow", row.Flow, "err", err)
+			if leftOut, ok := e.unopened.line(); ok {
+				e.logf(slog.LevelWarn, "the progress of a run does not open", "run", row.ID, "flow", row.Flow, "left_out", leftOut, "err", err)
+			}
 		}
 	}
 	return info, nil
+}
+
+// seldom lets one line of the log through in a minute: a page that asks for a run each second
+// would fill the log. Real time, since a test's clock may stand still.
+type seldom struct {
+	mu      sync.Mutex
+	next    time.Time
+	leftOut int
+}
+
+// line reports whether the line may be written now, and how many were left out before it.
+func (s *seldom) line() (leftOut int, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if now.Before(s.next) {
+		s.leftOut++
+		return 0, false
+	}
+	leftOut, s.leftOut, s.next = s.leftOut, 0, now.Add(time.Minute)
+	return leftOut, true
 }
 
 // infoOf describes a run from its row, but for the progress, which has to be opened.

@@ -390,3 +390,37 @@ func TestANegativeHeldOutsideLetsNoMoreRunsIn(t *testing.T) {
 		}
 	})
 }
+
+// A page that asks for a run each second, without the key of its progress, leaves one line a minute in the log,
+// and the next line says how many there would have been.
+func TestInfoWithoutTheKeySaysSoOnceAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		goOn := workflow.NewSignal[string]("go")
+		fl := says(goOn)
+		eng := r.engine(engine.Codec(sealingCodec(t)))
+		r.worker(eng, defs(fl))
+		h, err := fl.Start(r.ctx, eng, in{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.Idle(r.ctx); err != nil {
+			t.Fatal(err)
+		}
+		ask := func() int {
+			for range 100 {
+				if _, err := r.eng.Info(t.Context(), h.Ref()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return strings.Count(r.log.String(), "the progress of a run does not open")
+		}
+		if n := ask(); n != 1 {
+			t.Errorf("100 questions left %d lines, want 1", n)
+		}
+		during(time.Minute, func() {})
+		if n := ask(); n != 2 || !strings.Contains(r.log.String(), `"left_out":99`) {
+			t.Errorf("a minute later there are %d lines, want 2, the second with the 99 left out", n)
+		}
+	})
+}

@@ -199,15 +199,14 @@ func (b *Backend) leaseRun(x *sqlTx, id workflow.RunID, req backend.ClaimRequest
 			up = v.UpgradeFrom
 		}
 	}
+	offered := isOffered(st, m) // before Begin, which changes st
 	bg, err := b.s.rules.Begin(x.ctx, journal.BeginRequest{Run: st.Run, Flow: st.Flow, Version: body, UpgradeFrom: up, Input: st.StartInput,
 		InputFP: st.StartFP, Dry: st.Dry, Now: now})
 	if err != nil || bg.Lease == (journal.Lease{}) { // refused
 		return backend.Claimed{}, false, err
 	}
 	x.passWake(m) // a dead worker's: a run that kills each worker keeps no slot from the others
-	// A waiter claimed because it was offered a slot; one that only asks again at
-	// its recheck time took no offer.
-	if m.blocked != "" && (m.recheck == 0 || m.claimAt < m.recheck) {
+	if offered {  // one that only asks again at its recheck time took no offer
 		m.woken = m.blocked
 	}
 	m.unblock()

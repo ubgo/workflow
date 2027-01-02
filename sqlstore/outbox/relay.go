@@ -340,9 +340,11 @@ func (r *Relay) Flush(ctx context.Context) (int, error) {
 	}
 }
 
-// fits reports whether one more start and the question for its run can end before leaseEnd.
+// fits reports whether one more start and the question for its run can end before leaseEnd,
+// by the running clock and by the wall clock: the first may stand still in a suspend.
 func (r *Relay) fits(leaseEnd time.Time) bool {
-	return !r.o.clk.Now().Add(2 * r.timeout).After(leaseEnd)
+	end := r.o.clk.Now().Add(2 * r.timeout)
+	return !end.After(leaseEnd) && !end.Round(0).After(leaseEnd.Round(0))
 }
 
 // backoff is how long an entry waits after its n-th failed start.

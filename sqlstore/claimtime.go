@@ -94,14 +94,26 @@ func wakeAt(st *journal.RunState, m *rowMeta) any {
 	return nil
 }
 
-// rechecked is the claim time of a run waiting for a full key: its wake
-// time, but not before recheck, or never (nil) when it has no recheck time.
+// rechecked is the claim time of a run that waits for a full key and has no offer: its
+// recheck time, or never (nil) when it has none. One whose recheck time came before it was due
+// (its timeout ended while it slept) gets the moment before its wake time, and not that itself:
+// claim_at = wake_at is what says that a waiter was offered a slot (isOffered). It was due when
+// it began to wait, so that moment is over.
 func rechecked(wake any, recheck int64) any {
 	w, ok := wake.(int64)
 	if !ok || recheck == 0 {
 		return nil
 	}
-	return max(w, recheck)
+	if recheck <= w {
+		return w - 1
+	}
+	return recheck
+}
+
+// isOffered reports whether a claim that finds a queued waiter takes it for a slot it was
+// offered. One that no time lets ask again is claimed for nothing else.
+func isOffered(st *journal.RunState, m *rowMeta) bool {
+	return m.blocked != "" && (m.recheck == 0 || m.claimAt == nanos(st.DueAt))
 }
 
 // recheckedSQL is rechecked in SQL: the claim_at of a run that waits for a full
@@ -109,14 +121,14 @@ func rechecked(wake any, recheck int64) any {
 const recheckedSQL = `CASE
 	WHEN recheck_at IS NULL OR wake_at IS NULL THEN NULL
 	WHEN recheck_at > wake_at THEN recheck_at
-	ELSE wake_at
+	ELSE wake_at - 1
 END`
 
 // recheckedAtSQL is recheckedSQL for a due run that starts to wait for a key in the
 // same statement, which gives it the recheck_at of the SQL again (askAgain). It leaves
 // out the rest: only a run that is due is set aside (setAside).
 func recheckedAtSQL(again string) string {
-	return "CASE WHEN wake_at > " + again + " THEN wake_at ELSE " + again + " END"
+	return "CASE WHEN wake_at >= " + again + " THEN wake_at - 1 ELSE " + again + " END"
 }
 
 // sqlArgs is an SQL expression with its arguments.

@@ -538,6 +538,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - A `HeldOutside` that answered a number below 0 let more runs in than the limit. It counts as 0 now, and is logged.
 - `sqlstore/outbox`: a relay whose pass failed tried again at each `Notify`. It waits a second now, or one poll when that is shorter.
 - `sqlstore/outbox`: on SQLite, a `Write` whose `ctx` ended in the middle could make SQLite roll back the whole transaction of the app. The statement runs to its end now, and a `ctx` that ended before it writes nothing.
+- `engine`: `PlanReset` for a call that is gone, since somebody reset the run meanwhile, said that the run was a plain job (`ErrMisuse`) or that there was no such call (`ErrNotFound`). It returns `ErrMovedOn` now: read the run again.
+- `engine`: `Info` without the key of a progress wrote a line to the log at each call. It writes one a minute, which says how many it left out.
+- `sqlstore`: a free slot of a limit that was offered to a run whose timeout had ended before it was due went to nobody when that run ended. The runs behind it waited until something else changed the limit, or their own time to ask again. The next one gets the slot now.
+- `sqlstore/outbox`: a relay that stood still, in a suspended machine for one, for longer than the host keeps ended runs could start an entry a second time. It renews its lease first now, and passes over an entry that another relay had.
 
 ## [0.3.0, every module] - not released yet
 

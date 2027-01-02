@@ -40,6 +40,8 @@ type Engine struct {
 	mu   sync.Mutex
 	// workers are the engine's workers, for Idle; mu guards them.
 	workers []*Worker
+	// unopened are the lines of Info about a progress that does not open.
+	unopened seldom
 }
 
 // New makes an engine over a backend, such as one of package memory or of the

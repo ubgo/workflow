@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/ubgo/workflow"
@@ -15,8 +16,9 @@ import (
 )
 
 // ErrMovedOn is returned by ResetAt when the run is no longer at the attempt and
-// generation the caller read, so the plan it showed may no longer be right.
-// Nothing was changed: read the run again, plan again, and ask again.
+// generation the caller read, so the plan it showed may no longer be right, and by PlanReset
+// for a call that only an earlier attempt or generation made. Nothing was changed: read the
+// run again, plan again, and ask again.
 var ErrMovedOn = errors.New("engine: the run moved on since it was read")
 
 // Cancel stops a run for good. A run that waits, is queued, failed or changed
@@ -196,6 +198,9 @@ func (e *Engine) giveBackOperator(ctx context.Context, run workflow.RunID, lease
 // child whose parent took its end (ErrMisuse: plan for the parent then, RunRow.Parent.Run, from
 // the call that the error names). One refusal it cannot foresee: Reset
 // also returns journal.ErrLeaseLost while another operator changes the run.
+//
+// It returns ErrMovedOn when From names a call that an earlier attempt or generation made
+// and the current attempt did not: somebody changed the run since you read it, so read it again.
 func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal.ResetRequest) (journal.ResetPlan, error) {
 	vw, err := backend.As[backend.Viewer](e.be, backend.CapView)
 	if err != nil {
@@ -213,6 +218,9 @@ func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal
 		return journal.ResetPlan{}, err
 	}
 	plan, err := journal.PlanReset(v, req, func(id workflow.RunID) (journal.View, error) { return vw.View(ctx, id) })
+	if errors.Is(err, workflow.ErrNotFound) && onlyBefore(v, req.From) { // not wrapped: the run itself is there
+		return plan, fmt.Errorf("%w: run %s: %v", ErrMovedOn, v.Run, err)
+	}
 	if err != nil {
 		return plan, err
 	}
@@ -222,6 +230,15 @@ func (e *Engine) PlanReset(ctx context.Context, ref workflow.RunRef, req journal
 	}
 	plan.Notes = append(plan.Notes, notesOnOldKeys(v, plan, now)...)
 	return plan, nil
+}
+
+// onlyBefore reports whether an earlier attempt or generation of the run made the call
+// key, and the current attempt did not.
+func onlyBefore(v journal.View, key string) bool {
+	has := func(rs []journal.Record) bool {
+		return slices.ContainsFunc(rs, func(r journal.Record) bool { return r.Key == key })
+	}
+	return !has(v.Records) && slices.ContainsFunc(v.Past, func(s journal.Stretch) bool { return has(s.Records) })
 }
 
 // notesOnOldKeys name the calls of the run's own that go out again under a key first sent a day ago

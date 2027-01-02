@@ -222,6 +222,8 @@ func (p *planner) setResetPoint(job bool) error {
 	switch {
 	case hadCalls && (from == FromStart || from == FromBody): // an earlier attempt saved calls, so both words fit
 		return nil
+	case hadCalls:
+		return fmt.Errorf("%w: run %s has no call %q in its current attempt, which has saved none yet: reset it from %q", ErrNotFound, v.Run, from, FromStart)
 	case job && from != FromBody:
 		return fmt.Errorf("%w: run %s is a plain job: reset it from %q", ErrMisuse, v.Run, FromBody)
 	case !job && from == FromBody:

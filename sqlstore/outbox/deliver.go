@@ -267,13 +267,23 @@ func guard(what string, call func() error) error {
 // deliver starts the run of each entry and returns how many are done, and whether it
 // came to each of them. When ctx ends, or the lease could end before one more start and
 // the question for its run, it gives the rest back. The first entry is started whatever is
-// left of the lease: if another relay takes it meanwhile, both find the same run (entry.run),
-// and only the one that has the token writes. leaseEnd is on this process's clock,
-// and no later than the end the database has.
+// left of the lease, once the lease was renewed for it: this relay may have stood still, and
+// another have started the entry since, whose run may be pruned by now. leaseEnd is on this
+// process's clock, and no later than the end the database has.
 func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, leaseEnd time.Time) (sent int, all bool, err error) {
 	for i, e := range batch {
 		if ctx.Err() != nil || i > 0 && !r.fits(leaseEnd) {
 			return sent, false, r.release(ctx, batch[i:], token)
+		}
+		if !r.fits(leaseEnd) {
+			mine, err := r.renew(ctx, e, token)
+			if err != nil {
+				return sent, false, errors.Join(err, r.giveBack(ctx, token))
+			}
+			if !mine {
+				r.lost(e)
+				continue
+			}
 		}
 		if err := e.checkKey(); err != nil {
 			if ferr := r.fail(ctx, e, token, err, true); ferr != nil {
@@ -312,6 +322,17 @@ func (r *Relay) deliver(ctx context.Context, batch []*entry, token string, lease
 		}
 	}
 	return sent, true, nil
+}
+
+// renew begins the lease of e again. mine is false when another relay has e or was
+// through with it.
+func (r *Relay) renew(ctx context.Context, e *entry, token string) (mine bool, err error) {
+	until, args := r.o.laterSQL(r.lease)
+	n, err := r.write(ctx, "UPDATE {outboxes} SET lease_until = "+until+" WHERE id = ? AND lease_token = ?", append(args, e.id, token)...)
+	if err != nil {
+		return false, fmt.Errorf("outbox: renew the lease of entry %s: %w", e.id, err)
+	}
+	return n > 0, nil
 }
 
 // last moves the entries of flow behind the others.
