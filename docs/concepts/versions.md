@@ -360,7 +360,7 @@ workflow: the code no longer matches this run's history: saved bytes do not deco
 Four rules for `required`:
 
 - **It asks whether the field was saved**, not whether it is zero. A saved `0` is fine. A saved `null` counts as missing.
-- **It looks only into objects that are there.** If `Card *Card` is absent from the saved value, nobody misses the card's limit. Tag `Card` itself when it must be there.
+- **It looks only into objects that are there.** If `Card *Card` is absent from the saved value, nobody misses the card's limit. Tag `Card` itself when it must be there. A whole value that is `null` is not such a case: where the type is a struct, and not a pointer, it counts as `{}`.
 - **A handle does not ask.** `Handle.Result` and `Final` read the output of a run leniently: a field that was not saved is its zero, so that a web server one release behind or ahead keeps working. Look at such a field before you act on it.
 - **The JSON tags beside it must be plain**: a name of letters and digits, or no name, and no option but `omitempty`, `omitzero` and `string`. Some other tags mean one thing in one Go version and another thing in the next, so the library refuses such a type and says which field. A type of the flow itself (input, output, signal) is refused before the run starts, and the type of a call when the run reaches that call:
 

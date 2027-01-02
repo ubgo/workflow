@@ -36,7 +36,7 @@ func (s Signal[T]) Name() string { return s.name }
 // TypeName gives the payload type a stable name the author owns. It becomes
 // part of a wait's identity, so changing it stops a waiting run; without one
 // the identity is the signal's name alone, and renaming or moving the Go type
-// changes nothing. It is UTF-8 with no zero byte: a wait of any other is ErrMisuse.
+// changes nothing. It is UTF-8 with no zero byte and no " | ": a wait of any other is ErrMisuse.
 func (s Signal[T]) TypeName(name string) Signal[T] {
 	s.typeName = name
 	return s
@@ -172,7 +172,7 @@ func Select[R any](ctx Ctx, id string, cases ...Case[R]) (R, error) {
 	if onTimeout != nil {
 		what = append(what, timeoutCase)
 	}
-	took, err := awaitSignal(ctx, call{id: id, kind: journal.KindSelect, what: strings.Join(what, " | ")}, sources, set)
+	took, err := awaitSignal(ctx, call{id: id, kind: journal.KindSelect, what: strings.Join(what, caseBreak)}, sources, set)
 	switch {
 	case errors.Is(err, errTimedOut):
 		return onTimeout.run(ctx, nil)
@@ -205,6 +205,10 @@ func sourceOf[T any](s Signal[T]) source {
 	return src
 }
 
+// caseBreak stands between the signals of a Select in what it is saved as, and a reset
+// splits it there, so no TypeName has it.
+const caseBreak = " | "
+
 // identity is what a wait on it is saved as.
 func (s source) identity() string {
 	if s.typeName == "" {
@@ -220,6 +224,9 @@ func (s source) check(p *pass) error {
 	}
 	if err := cmp.Or(validID("signal name", s.name), hostkit.CheckText("the type name of a signal", s.typeName)); err != nil {
 		return err
+	}
+	if strings.Contains(s.typeName, caseBreak) {
+		return fmt.Errorf("%w: the type name of signal %s is %q: %q stands between the signals of a Select", ErrMisuse, s.name, s.typeName, caseBreak)
 	}
 	t, ok := p.accepts[s.name]
 	switch {

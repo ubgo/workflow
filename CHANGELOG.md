@@ -158,6 +158,8 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- A signal whose `TypeName` has ` | ` in it is `ErrMisuse`. A reset took what comes after it for the name of another signal, and the wait could pass over its answer.
+- `null` for a whole input, signal, list item or map value whose type is a struct with a `workflow:"required"` field was taken, and read as a payment of 0. It counts as `{}` now, so the field is missing. A pointer may be `null` as before.
 - `journal`: a run's page keeps at least its newest 1,000 lines, and at most 2,000. It grew with each reset and each child that was stopped, and every write of the run saves it again.
 - `engine`: a log line about a panic of the app's code has where it came from, as `stack`. It had only the value of the panic.
 - `RunInline` returns when its ctx has ended and its store or its codec does not answer: each call of them has ten seconds more. It waited for ever, since the save of where the run stands does not end with the ctx.

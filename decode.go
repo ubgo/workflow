@@ -70,10 +70,12 @@ func hasRequired(t reflect.Type) bool {
 // missingRequired walks the JSON beside the type and returns the path of the first
 // required field that is not there.
 func missingRequired(b []byte, t reflect.Type, path string) string {
+	mayBeNil := t.Kind() == reflect.Pointer
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
-	if len(b) == 0 || bytes.Equal(b, []byte("null")) || ownDecoder(t) {
+	// A null is a nil pointer. For a struct it is as good as {}: json leaves every field zero.
+	if len(b) == 0 || mayBeNil && bytes.Equal(bytes.TrimSpace(b), []byte("null")) || ownDecoder(t) {
 		return ""
 	}
 	switch t.Kind() {

@@ -219,3 +219,21 @@ func TestAChangedInputNamesAnOddField(t *testing.T) {
 		t.Fatalf("%v", r.err)
 	}
 }
+
+// Who sends null for a payment gave no amount, in a start as in a signal, and hears of it
+// before anything is kept.
+func TestNullIsNoPayment(t *testing.T) {
+	type payment struct {
+		Cents int `workflow:"required"`
+	}
+	paid, maybe := workflow.NewSignal[payment]("paid"), workflow.NewSignal[*payment]("maybe")
+	fl := workflow.Define("pay", func(workflow.Ctx, payment) (string, error) { return "", nil }, workflow.Accepts(paid, maybe))
+	for _, missing := range []string{`null`, `{}`, `{"Cents":null}`} {
+		if fl.CheckInput([]byte(missing)) == nil || fl.CheckSignal("paid", []byte(missing)) == nil {
+			t.Errorf("%s is taken for a payment", missing)
+		}
+	}
+	if err := errors.Join(fl.CheckInput([]byte(`{"Cents":0}`)), fl.CheckSignal("maybe", []byte(`null`))); err != nil {
+		t.Errorf("a payment of 0 that somebody wrote, and a pointer with none: %v", err)
+	}
+}

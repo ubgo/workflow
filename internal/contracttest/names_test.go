@@ -14,7 +14,7 @@ import (
 // pass would then find another action, signal or codec than the one it saved, after the
 // money moved. So such a name is refused before anything happens.
 func TestANameThatAStoreWouldChangeIsRefusedInTime(t *testing.T) {
-	for name, bad := range map[string]bool{"pay": false, "größe": false, "": true, "pay\xff": true, "pay\x00": true} {
+	for name, bad := range map[string]bool{"pay": false, "größe": false, "": true, "pay\xff": true, "pay\x00": true, "pay | note": false} {
 		for what, run := range map[string]func(acted *int) error{
 			"an action": func(acted *int) error {
 				_, err := workflow.RunInline(bg, actsAs(name, acted), "x")
@@ -46,8 +46,11 @@ func TestANameThatAStoreWouldChangeIsRefusedInTime(t *testing.T) {
 			},
 		} {
 			acted, bad := 0, bad
-			if what == "a hash key" && name == "" {
+			switch {
+			case what == "a hash key" && name == "":
 				bad = false // a run saves it behind a word of its own, so it comes back as it was
+			case what == "a type name" && name == "pay | note":
+				bad = true // a reset would take note for a signal that the wait takes
 			}
 			err := run(&acted)
 			switch {

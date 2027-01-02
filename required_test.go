@@ -296,6 +296,15 @@ func TestRequiredFollowsJSON(t *testing.T) {
 	check("the word null", needDeep{"null"}, false, `{"Need":"null"}`)
 	check("an object that is not there", needInside{Pay: needDeep{"x"}}, false, `{}`, `{"Other":1}`, `{"Pay":null}`)
 	check("an object that is there", needInside{Pay: needDeep{"x"}}, true, `{"Pay":{}}`)
+	check("null for a whole struct", needDeep{"x"}, true, `null`, ` null `)
+	check("null for a nil pointer", &needDeep{"x"}, false, `null`, ` null `)
+	check("null in a list", []needDeep{{"x"}}, true, `[{"Need":"x"},null]`, `[null]`)
+	check("nil in a list of pointers", []*needDeep{nil, {"x"}}, false, `[null]`)
+	check("null in a map", map[string]needDeep{"a": {"x"}}, true, `{"a":null}`)
+	check("nil in a map of pointers", map[string]*needDeep{"a": nil}, false, `{"b":null}`)
+	check("no list and no map", []needDeep(nil), false, `null`, `[]`)
+	check("no map", map[string]needDeep(nil), false, `null`, `{}`)
+	check("null for a struct that needs nothing of its own", needInside{Pay: needDeep{"x"}}, false, `null`)
 	check("a required object", needInsideToo{Pay: needDeep{"x"}}, true, `{}`, `{"Pay":null}`, `{"Pay":{}}`)
 	// An exact key first, then any other case of it, whatever the map's order.
 	for range 50 {
