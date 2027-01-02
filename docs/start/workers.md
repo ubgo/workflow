@@ -147,7 +147,7 @@ func appWrite(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error 
 
 - Keep your own transactions short. While one is open and has written, every worker waits for it.
 - Do not open the file with `_txlock=immediate` for the store. Its reads then take the write lock too, and your writes wait longer.
-- Several programs on one file pause at the same moments of the machine's clock. When single writes are slow, a tenth of a second and more, the pauses may not meet, and your app waits longer. In a test with two slow programs one write of a hundred waited more than 10 seconds. So set `busy_timeout(30000)` when several programs run workers on one file.
+- Several programs on one file pause at the same moments of the machine's clock. When single writes are slow, a tenth of a second and more, the pauses may not meet, and your app waits longer. In a test with two slow programs one write of a hundred waited more than 10 seconds. So set `busy_timeout(30000)` when several programs run workers on one file, and let your write run again as above. When several programs are busy on one file most of the time, use Postgres.
 - If your app writes much beside a busy worker, keep its tables in a second file. Then a run cannot start in your own transaction any more: the [`outbox`](https://pkg.go.dev/github.com/ubgo/workflow/sqlstore/outbox) does that job.
 - Or use [Postgres](production.md#postgres), where a write waits only for the rows it shares with others.
 

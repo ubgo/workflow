@@ -92,7 +92,8 @@
 // The stores of several processes pause at the same moments of the machine's clock. When
 // single writes are slow, a tenth of a second and more, the pauses may not meet, and the
 // app waits longer: give its handles busy_timeout(30000) when several processes run
-// workers on one file.
+// workers on one file, and run a refused write again all the same. When they are busy most
+// of the time, use Postgres.
 // With _txlock=immediate the store's own reads take the lock too, so the app waits longer:
 // do not set it for the store's handle. When such a read is refused, the pass ends, and its
 // run goes on after the engine's GiveBackDelay.
