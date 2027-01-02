@@ -686,6 +686,7 @@ exit 0
 1|nap#0     sleep  waiting                     0      -                     -
 1|calls 3 to 4 of 9
 1|more calls: --calls-from 4
+1|not shown: what the runs above did. One of them may have given back what this run did: undo.Plan of the topmost run tells
 $ workflow --json inspect r_1
 > GET /runs/r_1
 exit 0

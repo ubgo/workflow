@@ -93,6 +93,18 @@ func (t *till) back(key, answer string) error {
 	return nil
 }
 
+// month lets the second generation of an order go on, which a prune has to meet while it waits.
+var month = workflow.NewSignal[string]("month")
+
+// isLate waits for the prune, when there is one.
+func (p past) isLate(ctx workflow.Ctx) error {
+	if p.later != "a prune" {
+		return nil
+	}
+	_, err := workflow.Wait(ctx, "month", month)
+	return err
+}
+
 // flows are the order and its child as this past needs them.
 func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 	giveBack := func(ctx workflow.Ctx, key string) error {
@@ -112,7 +124,7 @@ func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 	payer := func(name string, fails bool) workflow.Flow[string, string] {
 		return workflow.Define(name, func(ctx workflow.Ctx, in string) (string, error) {
 			if in == "second" {
-				return "", errors.New("no courier this month")
+				return "", errors.Join(p.isLate(ctx), errors.New("no courier this month"))
 			}
 			key, err := workflow.Do(ctx, "charge", pays{t}, in)
 			if err != nil {
@@ -121,14 +133,14 @@ func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 			if p.refund != "none" && !byOrder {
 				_ = giveBack(ctx, key)
 			}
-			if p.later == "another generation" {
+			if p.later == "another generation" || p.later == "a prune" && p.place == "the order" {
 				return "", workflow.Ref[string, string](name).ContinueAsNew(ctx, "second")
 			}
 			if fails {
 				return "", errors.New("no courier")
 			}
 			return key, nil
-		})
+		}, workflow.Accepts(month))
 	}
 	if p.place == "the order" {
 		return payer("order", true), payer("pay", true)
@@ -138,7 +150,7 @@ func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 		if strings.HasSuffix(p.place, "older generation") { // the order does not wait for what becomes of it
 			if in == "second" {
 				_, err := workflow.Run(ctx, "look", func(context.Context) (int, error) { return 1, nil }, workflow.ReadOnly())
-				return "", errors.Join(err, errors.New("no van this month"))
+				return "", errors.Join(err, p.isLate(ctx), errors.New("no van this month"))
 			}
 			_, _ = workflow.Call(ctx, "pay", pay, in, workflow.Detach())
 			return "", workflow.Ref[string, string]("order").ContinueAsNew(ctx, "second")
@@ -163,7 +175,7 @@ func (p past) flows(t *till) (order, pay workflow.Flow[string, string]) {
 			_ = giveBack(ctx, key)
 		}
 		return "", errors.New("no van")
-	}), pay
+	}, workflow.Accepts(month)), pay
 }
 
 // office is where a person reads about the order.
@@ -191,6 +203,11 @@ func (p past) play(ctx context.Context) (*office, error) {
 	o.acts = []undo.Action{act}
 	if err := o.run(ctx, o.order, "o"); err == nil {
 		return nil, errors.New("the order did not fail")
+	}
+	if p.later == "a prune" {
+		if err := o.prune(ctx); err != nil {
+			return nil, err
+		}
 	}
 	steps := []func(context.Context, past) error{o.undo, o.later}
 	if p.last {
@@ -270,17 +287,33 @@ func (o *office) later(ctx context.Context, p past) error {
 			return err
 		}
 		return reset(o.pay, kid, workflow.ResetFrom("charge#0"))
-	case "a prune":
-		kid, err := o.child(ctx)
-		if err != nil {
-			return err
-		}
-		if _, err := o.eng.Prune(ctx, time.Now().Add(time.Hour), 100); err != nil {
-			return err
-		}
-		if attempt(kid) != -1 || attempt("o") == -1 {
-			return errNone
-		}
+	}
+	return nil
+}
+
+// prune deletes the first generation of the order while the second one waits, and lets that go on.
+func (o *office) prune(ctx context.Context) error {
+	v, err := o.be.Inline().View(ctx, "o")
+	if err != nil {
+		return err
+	}
+	if v.Status != journal.RunWaiting {
+		return errNone // it has one generation
+	}
+	if _, err := o.eng.Prune(ctx, time.Now().Add(time.Hour), 100); err != nil {
+		return err
+	}
+	if v, err = o.be.Inline().View(ctx, "o"); err != nil {
+		return err
+	}
+	if len(v.Past) != 1 || v.Past[0].Pruned == nil {
+		return errNone
+	}
+	if err := workflow.Send(ctx, o.eng, workflow.RunRef{Flow: "order", ID: "o"}, month, "june"); err != nil {
+		return err
+	}
+	if err := o.run(ctx, o.order, "o"); err == nil {
+		return errors.New("the order did not fail after the prune")
 	}
 	return nil
 }
@@ -443,7 +476,7 @@ func pasts() (out []past) {
 			for _, undone := range undos {
 				for _, later := range laters {
 					out = append(out, past{place, refund, undone, later, false})
-					if undone != "none" && later != "nothing" && later != "another generation" {
+					if undone != "none" && later != "nothing" && later != "another generation" && later != "a prune" {
 						out = append(out, past{place, refund, undone, later, true})
 					}
 				}
