@@ -84,6 +84,9 @@ func missingRequired(b []byte, t reflect.Type, path string) string {
 		if unmarshal(b, &items) != nil { // a []byte, as a string
 			return ""
 		}
+		if t.Kind() == reflect.Array && len(items) < t.Len() {
+			items = append(items, json.RawMessage("null")) // json leaves the items of an array that are not there zero
+		}
 		for i, it := range items {
 			if p := missingRequired(it, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); p != "" {
 				return p

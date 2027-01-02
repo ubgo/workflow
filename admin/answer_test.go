@@ -2,6 +2,7 @@ package admin_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -123,5 +124,33 @@ func TestUIAnswersTheWaitItShows(t *testing.T) {
 		if !strings.Contains(src, want) {
 			t.Errorf("app.js lacks %s", want)
 		}
+	}
+}
+
+// A send with no value is refused, since somebody forgot it, and nothing is kept. null is
+// a value: a signal that carries nothing has it.
+func TestASendNeedsItsValue(t *testing.T) {
+	wd := newWorld(t)
+	eng := wd.serve(twoBills)
+	h, err := twoBills.Start(wd.ctx, eng, order{ID: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd.idle()
+	a := admin.New(eng)
+	hd, path := newHandler(t, a, (&allowAll{}).auth()), "/runs/"+string(h.Ref().ID)
+	if err := a.Send(wd.ctx, h.Ref().ID, approve.Name(), nil, ""); !errors.Is(err, workflow.ErrMisuse) {
+		t.Errorf("a send with no value: %v", err)
+	}
+	if rec := do(t, hd, "POST", path+"/send", `{"signal":"approve"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "has no value") {
+		t.Errorf("a request with no value: %d %s", rec.Code, rec.Body)
+	}
+	wd.idle()
+	var d admin.RunDetail
+	if rec := do(t, hd, "GET", path, ""); json.Unmarshal(rec.Body.Bytes(), &d) != nil || len(d.Waits) != 1 || d.Waits[0].Key != "bill#0" {
+		t.Errorf("the run took a value that nobody gave: %+v", d.Waits)
+	}
+	if rec := do(t, hd, "POST", path+"/send", `{"signal":"approve","value":null}`); rec.Code != http.StatusOK {
+		t.Errorf("a signal that carries nothing: %d %s", rec.Code, rec.Body)
 	}
 }

@@ -407,8 +407,9 @@
     const waits = r.waits || [];
     const field = () => el('input', { placeholder: 'value as JSON', class: 'mono' });
     const send = async (signal, val, wait) => {
-      let value = null;
-      if (val.value.trim() !== '') { try { value = JSON.parse(val.value); } catch (_) { throw new Error('the value is not JSON'); } }
+      if (val.value.trim() === '') throw new Error('Write the value first, null when the signal carries nothing');
+      let value;
+      try { value = JSON.parse(val.value); } catch (_) { throw new Error('the value is not JSON'); }
       const body = { signal, value };
       if (wait) body.deliveryId = wait.answerId;
       try { await api('POST', '/runs/' + enc(r.id) + '/send', body); } catch (e) { if (e.status === 409) route(); throw e; }

@@ -60,7 +60,7 @@ func commands() []command {
 		{"resume", "RUN | --all", "resume a changed or failed run, or every one a filter matches", runOrFilter, changeRunsCmd("resume")},
 		{"reset", "RUN [--from KEY]", "start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin", argumentCount{1, 1, "one run id"}, resetCmd},
 		{"move", "RUN VERSION", "pin a run to another served version of its flow", argumentCount{2, 2, "a run id and a version"}, moveCmd},
-		{"send", "RUN SIGNAL [JSON]", "send a signal to a run", argumentCount{2, 3, "a run id, a signal name and an optional JSON value"}, sendCmd},
+		{"send", "RUN SIGNAL JSON", "send a signal to a run", argumentCount{3, 3, "a run id, a signal name and its value as JSON, null when it carries nothing"}, sendCmd},
 		{"prune", "--before TIME", "forget ended runs that ended before a time", noArguments, pruneCmd},
 		{"pause", "--queue Q | --flow F | --default", "pause a queue, a flow or the default queue", pauseTarget, pauseCmd("pause", "pause")},
 		{"unpause", "--queue Q | --flow F | --default", "lift the pause on a queue, a flow or the default queue", pauseTarget, pauseCmd("unpause", "resume")},

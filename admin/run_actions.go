@@ -101,7 +101,8 @@ func (a *Admin) Move(ctx context.Context, id workflow.RunID, version int) error 
 	return a.eng.Move(ctx, r, version)
 }
 
-// Send delivers a signal to a run. value is the signal's JSON; empty is null.
+// Send delivers a signal to a run. value is the signal's JSON, null for one that carries
+// nothing; an empty one is workflow.ErrMisuse, since somebody forgot it.
 // deliveryID, when set, makes a second send with the same id a no-op. To answer a wait
 // that a person was shown, give its SignalWait.AnswerID: an answer that comes too late is
 // then refused with journal.ErrNotWaiting, and not kept for the next wait. A signal
@@ -117,7 +118,7 @@ func (a *Admin) Send(ctx context.Context, id workflow.RunID, signal string, valu
 		return fmt.Errorf("%w: a signal name is needed", workflow.ErrMisuse)
 	}
 	if len(value) == 0 {
-		value = json.RawMessage("null")
+		return fmt.Errorf("%w: signal %s has no value: give its JSON, null when it carries nothing", workflow.ErrMisuse, signal)
 	}
 	var b bytes.Buffer
 	if err := json.Compact(&b, value); err != nil {

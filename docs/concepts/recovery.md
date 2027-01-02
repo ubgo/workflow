@@ -76,7 +76,7 @@ A reset from a call keeps every call that began before it, and runs that call an
 | `"~body"` | a plain job, which has no saved calls to choose from |
 
 - **The input stays.** A reset never changes what the run was started with. To correct the order itself, start a new run.
-- **Kept calls are not asked again**, whether they worked, failed or wait.
+- **Kept calls are not asked again** when they are over, whether they worked or failed. One that waits goes on waiting. One between two tries, or cut off by a crash, goes on too: its next try is made, and the plan of the reset names it.
 - **Signals are not lost.** If a wait runs again, it gets the answer that it took the last time. Bob does not have to approve twice.
 - **Children start again**, each from its first line, when the `Call` or `Spawn` that made them runs again. See [Children](children.md#when-a-child-failed).
 - **Where to begin**, the admin page says, and `workflow reset` with the run's id alone, and `history.ResetPoints`: at the failed call, or at the `Spawn` of a failed child, with `KeepDone`, so that the children that are done stay. So also for a child with `Detach`, and when the parent waits or is done. Once all children of the `Spawn` have ended, a reset of one alone is refused, unless the parent was cancelled, went on with `ContinueAsNew` or was deleted. Once the [retention](../start/production.md#retention) deleted that generation, start a new run. Work that must be repaired alone is [a flow started inside a `Do`](children.md#a-child-that-takes-too-long).

@@ -256,7 +256,7 @@ func (p *pass) duplicateWarning(r journal.Record) string {
 	}
 	how := "was done"
 	switch {
-	case r.Declined():
+	case r.Declined(), isUnsentSoFar(r):
 		return ""
 	case r.Unknown():
 		how = "may have been done"

@@ -17,7 +17,9 @@ type ResetPlan struct {
 	// to all of these: when a card that was refused pays now, the flow never asks
 	// for the card that paid instead of it, and both charges stand.
 	Again []PlannedCall
-	// Kept are the keys of the calls that stay.
+	// Kept are the keys of the calls that stay. One that is not over, between two tries or cut
+	// off by a crash, goes on from there: when the flow comes to it, its next try is made.
+	// Notes names each of these that may have an effect.
 	Kept []string
 	// Effects are all that was done, was given back, still stands or still runs,
 	// over the run and every run below it, when the run gave something back in the
@@ -282,6 +284,7 @@ func (p *planner) run(out *ResetPlan) (resetSteps, error) {
 			out.Kept = append(out.Kept, r.Key)
 		}
 	}
+	out.Notes = append(out.Notes, p.notesOnKept()...)
 	found, err := p.lookIntoChildren(&steps)
 	out.StillRunning = len(found.live)
 	out.Notes = slices.Concat(found.live, found.failing, out.Notes, found.notes)

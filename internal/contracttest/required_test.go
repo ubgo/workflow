@@ -236,4 +236,11 @@ func TestNullIsNoPayment(t *testing.T) {
 	if err := errors.Join(fl.CheckInput([]byte(`{"Cents":0}`)), fl.CheckSignal("maybe", []byte(`null`))); err != nil {
 		t.Errorf("a payment of 0 that somebody wrote, and a pointer with none: %v", err)
 	}
+	// JSON leaves the items that an array lacks zero, and nobody wrote those.
+	two := workflow.Define("two", func(workflow.Ctx, [2]payment) (string, error) { return "", nil })
+	for in, missing := range map[string]bool{`[{"Cents":1},{"Cents":2}]`: false, `[{"Cents":1}]`: true, `[]`: true} {
+		if err := two.CheckInput([]byte(in)); (err != nil) != missing {
+			t.Errorf("two payments out of %s: %v", in, err)
+		}
+	}
 }

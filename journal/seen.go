@@ -15,11 +15,23 @@ func notSeen(run RunID) error {
 }
 
 // markOf is the mark of a plan: a digest of what was asked for, of what the plan says, and
-// of all that stands of the children it looked into and of every run below them. A step
+// of each try of a call or a job that is not over, and of all that stands of the children it
+// looked into and of every run below them: who looks at a plan looks at each try too. A step
 // that changes nothing outside does not change it, but for the first one of a run: before
 // it, the run may be a job that does its work in its body.
 func markOf(v View, req ResetRequest, plan ResetPlan, steps resetSteps, read ReadRun) (string, error) {
 	plan.Mark, plan.Read = "", nil
+	type tries struct {
+		Key            string
+		Status         Status
+		Tries, Snoozes int
+	}
+	open := []tries{{Key: FromBody, Tries: v.BodyTries}}
+	for _, r := range v.Records {
+		if r.isEffect() && !r.hasNoEffect() && !r.Finished() {
+			open = append(open, tries{r.Key, r.Status, r.Tries, r.Snoozes})
+		}
+	}
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	if err := enc.Encode(struct {
@@ -27,7 +39,8 @@ func markOf(v View, req ResetRequest, plan ResetPlan, steps resetSteps, read Rea
 		NextKey               []string
 		KeepDone, DropSignals bool
 		Plan                  ResetPlan
-	}{v.Generation, slices.Sorted(slices.Values(req.NextKey)), req.KeepDone, req.DropSignals, plan}); err != nil {
+		Open                  []tries
+	}{v.Generation, slices.Sorted(slices.Values(req.NextKey)), req.KeepDone, req.DropSignals, plan, open}); err != nil {
 		return "", err
 	}
 	seen := map[RunID]bool{}
@@ -37,7 +50,7 @@ func markOf(v View, req ResetRequest, plan ResetPlan, steps resetSteps, read Rea
 		}
 		seen[run] = true
 		if err := Standings(read, run, func(s Standing) error {
-			return enc.Encode(struct { // who looks at a plan looks at each try too
+			return enc.Encode(struct {
 				Facts standingFacts
 				Tries int
 				Ended time.Time

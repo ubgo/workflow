@@ -55,6 +55,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- `admin.Send`, its route, the page and the command `workflow send` refuse a signal with no value. They sent `null`, which a flow read as a zero. Write `null` for a signal that carries nothing.
 - A schedule that never fires, such as `0 0 30 2 *`, is refused with `ErrMisuse` by `workflow.Schedule`, `Worker.Schedule` and `PutSchedule`. It was taken without a word, and its run never came. `cron.Parse` still reads it, and `Next` answers the zero time.
 - `Retry` on a call takes an `Until` below 0: the time is over already, so the call has one try and no second one, and the flow goes on. It stopped the run with `ErrMisuse`, before the flow could give anything back.
 - `Schedule` refuses `FireAll` with `SkipIfRunning`. Of several missed ticks one ran, and the others were skipped for good.
@@ -158,6 +159,10 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `journal.ResetPlan.Notes` names each kept call that is between two tries or was cut off. The reset keeps it and its next try is made, so a mail with no key could go out twice, and the plan said only that it was kept.
+- `journal.ResetPlan.Mark` changes with each try that a waiting call or job of the run makes, as it did for its children. A reset with `Seen` went through though another charge might have been made since the plan was shown.
+- The error of a call whose request changed said "the saved request was done" of a call that was never sent, because its worker had lost its lease just before. It no longer says so.
+- An array input with fewer items than its type holds, such as `[]` for a `[2]Payment`, was taken with the missing payments as 0. It is refused when they have a required field.
 - A signal whose `TypeName` has ` | ` in it is `ErrMisuse`. A reset took what comes after it for the name of another signal, and the wait could pass over its answer.
 - `null` for a whole input, signal, list item or map value whose type is a struct with a `workflow:"required"` field was taken, and read as a payment of 0. It counts as `{}` now, so the field is missing. A pointer may be `null` as before.
 - `journal`: a run's page keeps at least its newest 1,000 lines, and at most 2,000. It grew with each reset and each child that was stopped, and every write of the run saves it again.

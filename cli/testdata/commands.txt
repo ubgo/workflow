@@ -18,7 +18,7 @@ exit 2
 1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
 1|  reset        RUN [--from KEY]       start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin
 1|  move         RUN VERSION            pin a run to another served version of its flow
-1|  send         RUN SIGNAL [JSON]      send a signal to a run
+1|  send         RUN SIGNAL JSON        send a signal to a run
 1|  prune        --before TIME          forget ended runs that ended before a time
 1|  pause        --queue Q | --flow F | --default pause a queue, a flow or the default queue
 1|  unpause      --queue Q | --flow F | --default lift the pause on a queue, a flow or the default queue
@@ -68,7 +68,7 @@ exit 0
 1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
 1|  reset        RUN [--from KEY]       start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin
 1|  move         RUN VERSION            pin a run to another served version of its flow
-1|  send         RUN SIGNAL [JSON]      send a signal to a run
+1|  send         RUN SIGNAL JSON        send a signal to a run
 1|  prune        --before TIME          forget ended runs that ended before a time
 1|  pause        --queue Q | --flow F | --default pause a queue, a flow or the default queue
 1|  unpause      --queue Q | --flow F | --default lift the pause on a queue, a flow or the default queue
@@ -116,7 +116,7 @@ exit 0
 1|  resume       RUN | --all            resume a changed or failed run, or every one a filter matches
 1|  reset        RUN [--from KEY]       start a run again from a call; --preview shows what would run again, and without --from it lists where a failed run may begin
 1|  move         RUN VERSION            pin a run to another served version of its flow
-1|  send         RUN SIGNAL [JSON]      send a signal to a run
+1|  send         RUN SIGNAL JSON        send a signal to a run
 1|  prune        --before TIME          forget ended runs that ended before a time
 1|  pause        --queue Q | --flow F | --default pause a queue, a flow or the default queue
 1|  unpause      --queue Q | --flow F | --default lift the pause on a queue, a flow or the default queue
@@ -307,7 +307,7 @@ exit 0
 1|  --url        admin API mount point, e.g. https://app.example.com/admin (env WORKFLOW_ADMIN_URL) (default http://server/admin)
 $ workflow help send
 exit 0
-1|Usage: workflow send [flags] RUN SIGNAL [JSON]
+1|Usage: workflow send [flags] RUN SIGNAL JSON
 1|
 1|send a signal to a run.
 1|
@@ -892,16 +892,16 @@ $ workflow move r_1 2 3
 exit 2
 2|workflow: move takes a run id and a version
 2|run 'workflow help' for usage
-$ workflow send r_1 go
-> POST /runs/r_1/send {"signal":"go"}
+$ workflow send r_1 go null
+> POST /runs/r_1/send {"signal":"go","value":null}
 exit 0
 1|send: r_1 is waiting
 $ workflow send r_7 packed "bob" --delivery-id ~answer/i_1/2/desk#0
 > POST /runs/r_7/send {"deliveryId":"~answer/i_1/2/desk#0","signal":"packed","value":"bob"}
 exit 0
 1|send: r_7 is queued
-$ workflow --json send r_1 go
-> POST /runs/r_1/send {"signal":"go"}
+$ workflow --json send r_1 go null
+> POST /runs/r_1/send {"signal":"go","value":null}
 exit 0
 1|{"ok":true,"run":{"id":"r_1","status":"waiting"}}
 $ workflow send r_1 go {"a":[1]} --delivery-id d1
@@ -918,14 +918,18 @@ exit 2
 2|run 'workflow help' for usage
 $ workflow send r_1
 exit 2
-2|workflow: send takes a run id, a signal name and an optional JSON value
+2|workflow: send takes a run id, a signal name and its value as JSON, null when it carries nothing
+2|run 'workflow help' for usage
+$ workflow send r_1 go
+exit 2
+2|workflow: send takes a run id, a signal name and its value as JSON, null when it carries nothing
 2|run 'workflow help' for usage
 $ workflow send r_1 go 1 2
 exit 2
-2|workflow: send takes a run id, a signal name and an optional JSON value
+2|workflow: send takes a run id, a signal name and its value as JSON, null when it carries nothing
 2|run 'workflow help' for usage
-$ workflow send r_4 go
-> POST /runs/r_4/send {"signal":"go"}
+$ workflow send r_4 go null
+> POST /runs/r_4/send {"signal":"go","value":null}
 exit 1
 2|workflow: admin API: HTTP 404 not_found: no such thing
 $ workflow prune --before 2026-11-01T00:00:00Z

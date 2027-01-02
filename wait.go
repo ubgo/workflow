@@ -33,10 +33,10 @@ func NewSignal[T any](name string) Signal[T] { return Signal[T]{name: name} }
 // Name is the signal's name.
 func (s Signal[T]) Name() string { return s.name }
 
-// TypeName gives the payload type a stable name the author owns. It becomes
-// part of a wait's identity, so changing it stops a waiting run; without one
-// the identity is the signal's name alone, and renaming or moving the Go type
-// changes nothing. It is UTF-8 with no zero byte and no " | ": a wait of any other is ErrMisuse.
+// TypeName gives the payload type a stable name the author owns. It becomes part of a wait's
+// identity, so changing it stops a waiting run; without one the identity is the signal's name
+// alone, and renaming or moving the Go type changes nothing. It is UTF-8 with no zero byte and
+// no " | ": a wait of any other is ErrMisuse.
 func (s Signal[T]) TypeName(name string) Signal[T] {
 	s.typeName = name
 	return s

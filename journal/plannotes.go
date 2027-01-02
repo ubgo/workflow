@@ -15,6 +15,7 @@ import (
 // Of the run itself:
 //
 //	a call of the current attempt that runs again    plannedCalls (ResetPlan.Again)
+//	one that stays and is not over                   notesOnKept
 //	the newest body of a plain job                   noteOnBody
 //	older attempts of this generation: it is done    notesOnDone
 //	the same, and nobody knows whether it is done    unknownBefore (ResetPlan.Unknown)
@@ -70,6 +71,28 @@ type PlannedCall struct {
 	// the calls before it go as they did. A wait with SinceReached passes over what was
 	// kept before it, but for what the reset offers again: the plan does not know that.
 	Signal string
+}
+
+// notesOnKept names each call before the reset point that is between two tries or was cut
+// off: the reset keeps it, and the flow makes its next try. A call that waits for its child
+// waits on.
+func (p *planner) notesOnKept() []string {
+	var out []string
+	for _, r := range p.calls {
+		waits := r.Kind == KindCall && r.Status != StatusRetry && r.Status != StatusSnooze
+		if p.runsAgain(r) || r.Finished() || !r.isEffect() || r.hasNoEffect() || waits {
+			continue
+		}
+		note := r.Key + " is kept, and it is not over: when the flow comes to it, its next try is made"
+		switch {
+		case r.isEffectWithoutKey():
+			note += ", with no key, and an earlier one may have done it: look at the other side first"
+		case r.Kind == KindDo && r.Keyed:
+			note += ", under its key"
+		}
+		out = append(out, note)
+	}
+	return out
 }
 
 // plannedCalls are the calls that run again.

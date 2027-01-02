@@ -24,7 +24,7 @@ type ResetPlan struct {
 	From    string        `json:"from"`            // the call it starts at
 	Attempt int           `json:"attempt"`         // the attempt the reset would start
 	Again   []PlannedCall `json:"again"`           // the calls that run again, in the order they were made
-	Kept    []string      `json:"kept"`            // the keys of the calls that stay as they are
+	Kept    []string      `json:"kept"`            // the keys of the calls that stay; Notes names those that are not over and make their next try
 	Notes   []string      `json:"notes,omitempty"` // what else to know, such as an effect that is sent twice
 	// StillRunning is how many children that the reset starts again or replaces still run.
 	// The first notes speak of them. When NotesHidden is set, it still counts them: what they

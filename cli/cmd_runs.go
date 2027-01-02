@@ -335,13 +335,10 @@ func moveCmd(*flag.FlagSet) runFunc {
 func sendCmd(fs *flag.FlagSet) runFunc {
 	id := fs.String("delivery-id", "", "an id that makes a repeated send a no-op; the one inspect prints for a wait answers that wait only, and is refused once the run has gone on")
 	return func(ctx context.Context, inv *invocation, args []string) error {
-		body := map[string]any{"signal": args[1]}
-		if len(args) == 3 {
-			if !json.Valid([]byte(args[2])) {
-				return usagef("send: the value is not JSON (quote a string: '\"text\"')")
-			}
-			body["value"] = json.RawMessage(args[2])
+		if !json.Valid([]byte(args[2])) {
+			return usagef("send: the value is not JSON (quote a string: '\"text\"')")
 		}
+		body := map[string]any{"signal": args[1], "value": json.RawMessage(args[2])}
 		if *id != "" {
 			body["deliveryId"] = *id
 		}
