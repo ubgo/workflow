@@ -292,7 +292,11 @@ func (g *generations) Settle(ctx context.Context, l journal.Lease, set journal.S
 	if err != nil {
 		return nil, err
 	}
-	h.Page = after.Page[min(len(h.Page), len(after.Page)):] // what its end did
+	told := int64(0)
+	if n := len(h.Page); n > 0 {
+		told = h.Page[n-1].Seq
+	}
+	h.Page = slices.DeleteFunc(after.Page, func(r journal.Record) bool { return r.Seq <= told }) // what its end did
 	h.Status, h.Output, h.OutputCodec = journal.RunContinued, set.Continue.Input, set.Continue.Codec
 	g.ended = append(g.ended, h)
 	return changes, nil

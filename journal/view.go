@@ -72,7 +72,7 @@ type View struct {
 	Records       []Record          `json:"records"`                 // the current attempt's, and the kept signals; a page for people shows the calls and Untaken
 	Inputs        map[string][]byte `json:"inputs,omitempty"`        // the current records' inputs, by key, each through the Codec of its record
 	Past          []Stretch         `json:"past,omitempty"`          // ended attempts and generations, oldest first
-	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page
+	Page          []Record          `json:"page,omitempty"`          // events the library wrote on the run's page, the newest 1,000
 
 	changedBy RunID // the child that stopped the run as changed, "" when its own code did
 

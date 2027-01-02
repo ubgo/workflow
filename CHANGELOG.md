@@ -158,6 +158,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `journal`: a run's page keeps its newest 1,000 lines. It grew with each reset and each child that was stopped, and every write of the run saves it again.
+- `engine`: a log line about a panic of the app's code has where it came from, as `stack`. It had only the value of the panic.
+- `RunInline` returns when its ctx has ended and its store or its codec does not answer: each call of them has ten seconds more. It waited for ever, since the save of where the run stands does not end with the ctx.
 - A compensation that could not be sent counts as made again, by a `Call` as by a `Do`. When the time of a refund by `Call` was over and the flow went on, the run stopped as `changed` and said that the code no longer makes the refund, though it did.
 - An action that starts a run again inside one try, after `ErrSkipped`, a lost reply or a transaction that was rolled back, and is then tried again, made a second run that did all the work twice. A start with no `Key` is now one run for the flow and its input in one call. **A second equal start of one try returns `ErrExists`** with the handle of the run, where it made another run: give each a `Key` with `KeepKey` if you want two. A `Send` that returned an error and is made again is the same signal; the run kept it twice.
 - `journal`: the refusal of a reset after an undo names the same call each time, the one of the current attempt first. Where one payment had stood at two places it took either, and with the older one it left out the reset that is allowed.

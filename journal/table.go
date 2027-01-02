@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -187,14 +188,29 @@ func (st *RunState) archive(recs []*Stored, children []ChildLink) *PastState {
 	return p
 }
 
+// maxPage is how many lines a run's page keeps, the newest.
+const maxPage = 1000
+
+// pageKey begins the key of each line, before its number.
+const pageKey = "~page#"
+
 // note writes a line on the run's page: an event no pass ever matches.
 func (st *RunState) note(now time.Time, msg string) { st.noteLine(now, EventLine{Msg: msg}) }
 
-// noteLine is note for a line that a program reads too.
+// noteLine is note for a line that a program reads too. A full page drops its oldest
+// line; the numbers of the others stay.
 func (st *RunState) noteLine(now time.Time, line EventLine) {
 	st.Seq++
+	n := 0
+	if last := len(st.Page) - 1; last >= 0 {
+		before, _ := strconv.Atoi(strings.TrimPrefix(st.Page[last].Key, pageKey))
+		n = before + 1
+	}
+	if over := len(st.Page) - maxPage + 1; over > 0 {
+		st.Page = slices.Clone(st.Page[over:]) // an older copy of the state may share the array
+	}
 	st.Page = append(st.Page, Record{
-		Key:     "~page#" + strconv.Itoa(len(st.Page)),
+		Key:     pageKey + strconv.Itoa(n),
 		Kind:    KindEvent,
 		Status:  StatusDone,
 		Attempt: st.Attempt,
