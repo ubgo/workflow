@@ -427,7 +427,8 @@ func originOf(ctx context.Context, req workflow.StartRequest) seal.Origin {
 //
 // When the interceptors answer no run id and no error, last's own answer counts if it was
 // entered: its run is there. If it was not, nothing started and that is ErrMisuse, also
-// for a next that is called later.
+// for a next that is called later. After an error it is not so: the start is refused, and
+// an interceptor that calls next later all the same makes the run.
 func (e *Engine) intercepted(
 	ctx context.Context, req workflow.StartRequest, origin seal.Origin,
 	last func(context.Context, workflow.StartRequest, seal.Origin) (workflow.RunRef, error),

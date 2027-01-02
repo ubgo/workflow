@@ -22,7 +22,8 @@ type Host interface {
 	Sealed(seal.Token)
 	// Start creates a run. With the key of a run that has not ended it returns
 	// that run's ref with ErrExists, or with ErrKeyConflict when the input is
-	// another one.
+	// another one. A Start with no error names the run: a ref without an ID is no
+	// success.
 	Start(ctx context.Context, req StartRequest) (RunRef, error)
 	// Deliver keeps a signal. A second delivery with the same ID to the same
 	// run is dropped, and returns nil too, for as long as the run remembers the
