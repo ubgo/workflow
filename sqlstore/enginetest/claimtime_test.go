@@ -345,8 +345,12 @@ func TestClaimTimeOfARunSetAside(t *testing.T) {
 			r.must("view", err)
 			want := a.AskAgainAt(v.TimeoutFrom)
 			got := r.claimAt(beside)
-			if due := v.DueAt; !want.IsZero() && ask.timeout != math.MaxInt64 && got != max(want.UnixNano(), due.UnixNano()) {
-				t.Errorf("%s: claim_at is %d, want %v, or its due time %v when that is later", name, got, want, due)
+			due, at := v.DueAt.UnixNano(), want.UnixNano()
+			if at <= due { // its due time itself would say that it was offered a slot
+				at = due - 1
+			}
+			if !want.IsZero() && ask.timeout != math.MaxInt64 && got != at {
+				t.Errorf("%s: claim_at is %d, want %d: it may ask again at %v, and was due at %v", name, got, at, want, v.DueAt)
 			}
 			r.same("the refusal", name, got, r.saved(beside))
 		}

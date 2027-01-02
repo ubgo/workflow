@@ -1,9 +1,12 @@
 package sqlstore
 
 import (
+	"bytes"
 	"database/sql"
 	"database/sql/driver"
+	"log"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/sqlb"
@@ -21,7 +24,11 @@ func TestLogsUnlessTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.log != slog.Default() {
+	var b bytes.Buffer
+	old := log.Writer() // where slog.Default writes
+	log.SetOutput(&b)
+	defer log.SetOutput(old)
+	if s.log.Error("a line"); !strings.Contains(b.String(), "a line") {
 		t.Error("without WithLogger the store does not use slog.Default")
 	}
 	if s, err = Open(db, sqlb.PostgresDialect{}, WithLogger(nil)); err != nil || s.log.Enabled(t.Context(), slog.LevelError) {
@@ -33,7 +40,7 @@ func TestLogsUnlessTold(t *testing.T) {
 func TestANilOptionIsPassedOver(t *testing.T) {
 	db := sql.OpenDB(noServer{})
 	defer db.Close()
-	if s, err := Open(db, sqlb.PostgresDialect{}, nil, WithLogger(nil)); err != nil || s.log == slog.Default() {
+	if s, err := Open(db, sqlb.PostgresDialect{}, nil, WithLogger(nil)); err != nil || s.log.Enabled(t.Context(), slog.LevelError) {
 		t.Errorf("the option after a nil one is not in use: %v", err)
 	}
 }

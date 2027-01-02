@@ -12,21 +12,22 @@ import (
 // a panic of the app's code does not end the process there. A new one needs a look: what
 // code of the app does it run, and who recovers? Then raise the number here.
 var goroutines = map[string]int{
-	"attempt.go":                 1, // exec recovers
-	"branch.go":                  3, // the branch recovers; watchStall runs no code of the app
-	"clock/wake.go":              1, // looks at the clock alone
-	"engine/guard.go":            1, // apart raises it at the caller
-	"engine/housekeep.go":        1, // lives
-	"engine/lease.go":            2, // lives; guard
-	"engine/loop.go":             2, // guard; lives
-	"engine/pass.go":             1, // runs no code of the app
-	"engine/schedule.go":         1, // guard
-	"inline_pass.go":             1, // runs no code of the app
-	"pass.go":                    2, // root recovers; the other only waits
-	"sentry/event.go":            1, // recovers
-	"sentry/reporter.go":         1, // send recovers
-	"sqlstore/outbox/deliver.go": 1, // guard recovers
-	"sqlstore/outbox/relay.go":   1, // guard
+	"attempt.go":                  1, // exec recovers
+	"branch.go":                   3, // the branch recovers; watchStall runs no code of the app
+	"clock/wake.go":               1, // looks at the clock alone
+	"engine/guard.go":             1, // apart raises it at the caller
+	"engine/housekeep.go":         1, // lives
+	"engine/lease.go":             2, // lives; guard
+	"engine/loop.go":              2, // guard; lives
+	"engine/pass.go":              1, // runs no code of the app
+	"engine/schedule.go":          1, // guard
+	"inline_pass.go":              1, // runs no code of the app
+	"internal/hostkit/keptlog.go": 1, // apart drops it
+	"pass.go":                     2, // root recovers; the other only waits
+	"sentry/event.go":             1, // recovers
+	"sentry/reporter.go":          1, // send recovers
+	"sqlstore/outbox/deliver.go":  1, // guard recovers
+	"sqlstore/outbox/relay.go":    1, // guard
 }
 
 // TestEveryGoroutineWasLookedAt: a panic in a goroutine that nobody recovers ends the

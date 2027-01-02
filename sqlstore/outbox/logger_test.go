@@ -1,8 +1,11 @@
 package outbox
 
 import (
+	"bytes"
 	"database/sql"
+	"log"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/ubgo/sqlb"
@@ -17,7 +20,11 @@ func TestLogsUnlessTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.log != slog.Default() {
+	var b bytes.Buffer
+	old := log.Writer() // where slog.Default writes
+	log.SetOutput(&b)
+	defer log.SetOutput(old)
+	if o.log.Error("a line"); !strings.Contains(b.String(), "a line") {
 		t.Error("without WithLogger the outbox does not use slog.Default")
 	}
 	if o, err = New(db, sqlb.PostgresDialect{}, WithLogger(nil)); err != nil || o.log.Enabled(t.Context(), slog.LevelError) {

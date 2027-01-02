@@ -399,7 +399,11 @@ func TestInfoWithoutTheKeySaysSoOnceAMinute(t *testing.T) {
 		goOn := workflow.NewSignal[string]("go")
 		fl := says(goOn)
 		eng := r.engine(engine.Codec(sealingCodec(t)))
-		r.worker(eng, defs(fl))
+		w := eng.Worker()
+		if err := w.Register(fl); err != nil {
+			t.Fatal(err)
+		}
+		stop := r.stoppable(w)
 		h, err := fl.Start(r.ctx, eng, in{})
 		if err != nil {
 			t.Fatal(err)
@@ -407,6 +411,7 @@ func TestInfoWithoutTheKeySaysSoOnceAMinute(t *testing.T) {
 		if err := eng.Idle(r.ctx); err != nil {
 			t.Fatal(err)
 		}
+		stop() // the run waits, and the worker of a rig lives for 30 s
 		ask := func() int {
 			for range 100 {
 				if _, err := r.eng.Info(t.Context(), h.Ref()); err != nil {
