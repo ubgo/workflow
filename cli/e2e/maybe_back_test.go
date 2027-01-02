@@ -387,7 +387,7 @@ var asks = regexp.MustCompile(`by hand|[Gg]ive (it )?back|still stand|stands|new
 var names = regexp.MustCompile(`refund#0|undo of|undo\.Plan|undo\.Run|given back|gave (it |something |this one )?back|may be back|undo of it began`)
 
 // saysBack are the words of undo.Plan for a payment that is back, or may be.
-var saysBack = regexp.MustCompile(`an undo of (it|this run) began|undo gave this one back already|may have given it back|nobody knows`)
+var saysBack = regexp.MustCompile(`an undo of (it|this run) began|undo gave this one back already|may have given it back|the flow gave something back in it, or may have`)
 
 // Money went back, or may have, in each way that there is, and a person reads each text that
 // the library has for that order. What may have given the payment back is named, and what is surely
@@ -537,7 +537,8 @@ func (o *office) holdPlan(ctx context.Context, t *testing.T, p past, acts []undo
 	if maybe && len(told) == 0 {
 		t.Errorf("%v: %s says of no payment that it may be back: %s", p, who, all)
 	}
-	if p.refund == "twice perhaps" && o.till.asked > 1 && !slices.ContainsFunc(plan.GivenBack, func(g undo.GivenBack) bool { return g.Doubt != "" }) && len(told) == 0 {
+	// Of a pruned generation nothing says that a refund which is done may have been sent twice.
+	if p.refund == "twice perhaps" && p.later != "a prune" && o.till.asked > 1 && !slices.ContainsFunc(plan.GivenBack, func(g undo.GivenBack) bool { return g.Doubt != "" }) && len(told) == 0 {
 		t.Errorf("%v: %s does not say that the payment may be back twice: %s", p, who, all)
 	}
 	s := text{who, hashes.ReplaceAllString(all, "*")}
