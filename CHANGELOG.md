@@ -159,6 +159,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- `RunInline` with `DryRun` and a clock that is set by hand, such as `clock.Fake`, moved the clock past a wait that nobody answered, and the flow heard of a timeout. It ends with `ErrWaiting` at once and leaves the clock alone, as its doc says.
 - `journal.ResetPlan.Notes` names each kept call that is between two tries or was cut off. The reset keeps it and its next try is made, so a mail with no key could go out twice, and the plan said only that it was kept.
 - `journal.ResetPlan.Mark` changes with each try that a waiting call or job of the run makes, as it did for its children. A reset with `Seen` went through though another charge might have been made since the plan was shown.
 - The error of a call whose request changed said "the saved request was done" of a call that was never sent, because its worker had lost its lease just before. It no longer says so.

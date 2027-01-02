@@ -477,7 +477,9 @@ func (r *inlineRun) wait(ctx context.Context, d Definition, v journal.View, by d
 	if due.IsZero() || untimed { // untimed and due: only for a branch left behind, which a later pass finds blocked again
 		return false, nil
 	}
-	if _, moves := r.clock.(clock.Setter); (r.durable || r.dry) && !moves && !backoff { // a rehearsal waits for nobody
+	// A rehearsal waits for nobody, nor does it move a clock past a wait: the flow would hear of a
+	// timeout that nobody waited for.
+	if _, moves := r.clock.(clock.Setter); (r.dry || r.durable && !moves) && !backoff {
 		return false, nil
 	}
 	if !by.wait.IsZero() && !due.Before(by.wait) {

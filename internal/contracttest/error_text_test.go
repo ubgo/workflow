@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ubgo/workflow"
+	"github.com/ubgo/workflow/clock"
 	"github.com/ubgo/workflow/filestore"
 	"github.com/ubgo/workflow/journal"
 )
@@ -139,7 +140,8 @@ type timeoutNo struct{}
 func (*timeoutNo) Error() string { return "no" }
 
 // A rehearsal ends at a wait that nobody answers, with a store and without: it does not
-// sleep until the wait, or the whole run, times out.
+// sleep until the wait, or the whole run, times out. Nor does it move a clock that is set by
+// hand, which would tell the flow of a timeout that nobody waited for.
 func TestARehearsalWaitsForNobody(t *testing.T) {
 	yes := workflow.NewSignal[bool]("yes")
 	long := workflow.Timeout(48 * time.Hour)
@@ -154,12 +156,20 @@ func TestARehearsalWaitsForNobody(t *testing.T) {
 			return workflow.Call(ctx, "kid", kid, 1)
 		}),
 	} {
+		start := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 		for where, opts := range map[string][]workflow.InlineOption{"no store": nil, "a store": {workflow.Store(journal.NewMemoryJournal())}} {
 			t.Run(name+", "+where, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(bg, 10*time.Second)
 				defer cancel()
 				if _, err := workflow.RunInline(ctx, fl, 1, append(opts, workflow.DryRun())...); !errors.Is(err, workflow.ErrWaiting) {
 					t.Errorf("%v, want ErrWaiting at once", err)
+				}
+				byHand := clock.NewFake(start)
+				if _, err := workflow.RunInline(ctx, fl, 1, append(opts, workflow.DryRun(), workflow.Clock(byHand))...); !errors.Is(err, workflow.ErrWaiting) {
+					t.Errorf("with a clock set by hand: %v, want ErrWaiting at once", err)
+				}
+				if moved := byHand.Now().Sub(start); moved != 0 {
+					t.Errorf("the clock was moved by %v; want it left alone", moved)
 				}
 			})
 		}
