@@ -285,6 +285,7 @@ func TestAScheduleThatCannotTickIsRefused(t *testing.T) {
 		"a negative misfire policy":   {func(d *workflow.ScheduleDef) { d.Misfire = -1 }, workflow.ErrMisuse},
 		"the machine's own zone":      {func(d *workflow.ScheduleDef) { d.Spec.Loc = time.Local }, workflow.ErrMisuse},
 		"no expression":               {func(d *workflow.ScheduleDef) { d.Spec.Expr = "" }, workflow.ErrMisuse},
+		"30 February":                 {func(d *workflow.ScheduleDef) { d.Spec.Expr = "0 0 30 2 *" }, workflow.ErrMisuse},
 		"a window below 0":            {func(d *workflow.ScheduleDef) { d.Window = -time.Hour }, workflow.ErrMisuse},
 		"FireAll with SkipIfRunning":  {func(d *workflow.ScheduleDef) { d.Misfire, d.SkipIfRunning = workflow.FireAll, true }, workflow.ErrMisuse},
 		"a jitter below 0":            {func(d *workflow.ScheduleDef) { d.Jitter = -time.Second }, workflow.ErrMisuse},
@@ -302,9 +303,12 @@ func TestAScheduleThatCannotTickIsRefused(t *testing.T) {
 	if rows, err := r.eng.Schedules(r.ctx); err != nil || len(rows) != 0 {
 		t.Errorf("a refused schedule was saved: %+v, %v", rows, err)
 	}
+	leap, either := good, good
+	leap.Name, leap.Spec.Expr = "leap", "0 0 29 2 *"
+	either.Name, either.Spec.Expr = "either", "0 0 30 2 1" // 30 February or a Monday
 	elsewhere := good
 	elsewhere.Flow, elsewhere.Input = "sch-elsewhere", []byte(`7`) // no body here can tell
-	for _, d := range []workflow.ScheduleDef{good, elsewhere} {
+	for _, d := range []workflow.ScheduleDef{good, leap, either, elsewhere} {
 		if err := r.eng.PutSchedule(r.ctx, d); err != nil {
 			t.Errorf("schedule %s of %s: %v", d.Name, d.Flow, err)
 		}

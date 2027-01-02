@@ -26,7 +26,7 @@ func zone(name string) *time.Location {
 var nightly = cron.Spec{Expr: "30 2 * * *", Loc: berlin}
 ```
 
-Without `Loc` the time is UTC. It is never the zone of the machine: a schedule in `time.Local`, or in a zone without a name, is refused, since the next worker may read it as another one. In a small container the names of the zones may be missing. Then import `github.com/ubgo/workflow/cron/tzdata`, which brings them along.
+Without `Loc` the time is UTC. It is never the zone of the machine: a schedule in `time.Local`, or in a zone without a name, is refused, since the next worker may read it as another one. So is one that never fires, such as `0 0 30 2 *`: there is no 30 February. In a small container the names of the zones may be missing. Then import `github.com/ubgo/workflow/cron/tzdata`, which brings them along.
 
 The flow reads its tick with [`workflow.Info(ctx).Tick`](https://pkg.go.dev/github.com/ubgo/workflow#RunInfo). That is the planned time, also when the run starts late. A run that you [trigger by hand](#change-a-schedule-while-it-runs) has the moment of the trigger there.
 

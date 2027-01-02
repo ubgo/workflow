@@ -76,9 +76,12 @@ func newest(s cron.Schedule, loc *time.Location, tick, now time.Time) time.Time 
 	}
 }
 
-// Check returns ErrMisuse for a schedule whose expression cannot be read.
+// Check returns ErrMisuse for a schedule whose expression cannot be read, or never fires.
 func Check(d workflow.ScheduleDef) error {
-	_, err := parse(d)
+	s, err := parse(d)
+	if err == nil && s.Next(time.Unix(0, 0), nil).IsZero() { // the same from any day on and in any zone
+		err = fmt.Errorf("%w: schedule %s: %q never fires: no month of it has such a day", workflow.ErrMisuse, d.Name, d.Spec.Expr)
+	}
 	return err
 }
 

@@ -55,6 +55,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Changed
 
+- A schedule that never fires, such as `0 0 30 2 *`, is refused with `ErrMisuse` by `workflow.Schedule`, `Worker.Schedule` and `PutSchedule`. It was taken without a word, and its run never came. `cron.Parse` still reads it, and `Next` answers the zero time.
 - `Retry` on a call takes an `Until` below 0: the time is over already, so the call has one try and no second one, and the flow goes on. It stopped the run with `ErrMisuse`, before the flow could give anything back.
 - `Schedule` refuses `FireAll` with `SkipIfRunning`. Of several missed ticks one ran, and the others were skipped for good.
 - `CallError.Message` is now `CallError.Msg`, the name that `journal.SavedError` has for the same text. What is saved does not change.

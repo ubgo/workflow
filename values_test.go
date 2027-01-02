@@ -216,6 +216,22 @@ func TestScheduleRefusesAZoneThatIsNotTheSameEverywhere(t *testing.T) {
 	}
 }
 
+// A schedule that never fires is refused where it is written, and a rare one is not.
+func TestScheduleRefusesADayThatNeverComes(t *testing.T) {
+	report := Define("report", func(Ctx, int) (int, error) { return 0, nil })
+	for expr, never := range map[string]bool{
+		"0 0 30 2 *": true, "0 0 31 2,4,6,9,11 *": true, "0 0 30 2 */2": true, // "*/2" leaves no choice of days
+		"0 0 29 2 *": false, "0 0 29 2 */6": false, "0 0 31 4,5 *": false, "0 0 30 2 1": false, "@every 90s": false,
+	} {
+		for what, loc := range map[string]*time.Location{"UTC": nil, "a fixed zone": time.FixedZone("UTC+14:00", 14*3600)} {
+			err := Schedule(report, "nightly", cron.Spec{Expr: expr, Loc: loc}, 1).Err()
+			if errors.Is(err, ErrMisuse) != never || never != (err != nil) {
+				t.Errorf("%s in %s: %v, want a refusal: %v", expr, what, err, never)
+			}
+		}
+	}
+}
+
 func TestLimits(t *testing.T) {
 	fl := Define("sync", func(Ctx, string) (int, error) { return 0, nil })
 	limited := fl.LimitBy(1, func(in string) string { return "acct:" + in }).LimitBy(20, func(string) string { return "all" }, ReleaseWhileWaiting(), SkipWhenFull())

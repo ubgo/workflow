@@ -722,7 +722,8 @@ func Revision(n int) ScheduleOption {
 // it is for a run that an operator triggered.
 //
 // Load the zone of spec with cron.LoadZone. ErrMisuse is for one that not every
-// worker would read alike: time.Local, and a zone without a name.
+// worker would read alike: time.Local, and a zone without a name. So it is for an
+// expression that never fires, such as "0 0 30 2 *", the 30th of February.
 func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In, opts ...ScheduleOption) ScheduleDef {
 	d := ScheduleDef{Flow: fl.Name(), Name: name, Spec: spec, Writer: writerOf[In](fl.Name(), fl.Version())}
 	for o := range given(opts) {
@@ -733,8 +734,11 @@ func Schedule[In, Out any](fl Flow[In, Out], name string, spec cron.Spec, in In,
 		d.bad = validID("schedule name", name)
 	}
 	if d.bad == nil {
-		if _, err := cron.Parse(spec.Expr); err != nil {
+		s, err := cron.Parse(spec.Expr)
+		if err != nil {
 			d.bad = fmt.Errorf("%w: schedule %s: %w", ErrMisuse, name, err)
+		} else if s.Next(time.Unix(0, 0), nil).IsZero() { // the same from any day on and in any zone
+			d.bad = fmt.Errorf("%w: schedule %s: %q never fires: no month of it has such a day", ErrMisuse, name, spec.Expr)
 		}
 	}
 	if d.bad == nil {
