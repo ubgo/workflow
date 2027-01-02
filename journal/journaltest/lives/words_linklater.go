@@ -32,6 +32,7 @@ type linkLater struct {
 	reset    string // the call that the resets before it begin from
 	hasUndo  bool   // the refund has an Undo, which undo may use while it knows of no link
 	isLinked bool   // a try with the link gave the money back, or may have
+	isDone   bool   // the order saved the answer to one of those
 	isNo     bool   // the bank said no to the last refund
 	isAgain  bool   // it said so of one that it had made without the link, and that had the link now
 	byChild  bool   // a child asks for the refund, and the link is on its Call
@@ -94,28 +95,37 @@ func (m *wordLife) refundLinked(ctx workflow.Ctx, at place, s wordStep, call wor
 		wasHeard := m.heard[key]
 		back, said := m.giveBack(key, path, of)
 		if wasHeard && errors.Is(said, errNo) {
-			if hasLink && !l.isLinked { // to the library the charge may be back, and the refund stands beside it
+			if hasLink && !l.isDone { // to the library the charge may be back, and the refund stands beside it: a no settles a try with no answer
+				l.isLinked = false
 				m.doubt(path, withoutLink)
 				m.count[refusedOnceBack]++
 				l.isAgain = true
 			}
 			return back, said
 		}
-		m.heard[key] = m.heard[key] || said == nil
 		l.isNo, l.isAgain = errors.Is(said, errNo), false
 		l.isLinked = !l.isNo && (hasLink || l.isLinked && callKey(ctx) == l.key)
+		l.isDone = l.isDone && callKey(ctx) == l.key
 		l.key = callKey(ctx)
 		return back, said
 	}}}
+	// A process may die between the answer and the save, and then the order was told nothing.
+	send := func(ctx workflow.Ctx, id string) (string, error) {
+		out, err := workflow.Do(ctx, id, refund, "")
+		if err == nil {
+			m.heard[s.id+" "+l.key], l.isDone = true, l.isDone || hasLink
+		}
+		return out, err
+	}
 	var err error
 	if l.byChild {
 		m.count[linkOnCall]++
 		fl := workflow.Define("give-back-later", func(ctx workflow.Ctx, _ string) (string, error) {
-			return workflow.Do(ctx, "refund", refund, "")
+			return send(ctx, "refund")
 		})
 		_, err = workflow.Call(ctx, s.id+"-back", fl, "")
 	} else {
-		_, err = workflow.Do(ctx, s.id+"-back", refund, "")
+		_, err = send(ctx, s.id+"-back")
 	}
 	if l.isLinked || l.isNo {
 		delete(m.doubts, path+"-back")

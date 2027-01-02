@@ -882,6 +882,9 @@ func (q Readers) holdUndo(h *history, t *thing, s *said, say func(t *thing, kind
 		if word != stands {
 			say(t, "undo gives back what Standings does not say that it stands", "")
 		}
+		if h.isBesideDoubt(t, s, "") {
+			say(t, "undo would take back a refund, and the charge that it may be for may be back", "")
+		}
 	case givenBack:
 		if word != givenBack {
 			say(t, "undo says given back, and Standings does not", "")
@@ -912,18 +915,24 @@ func (q Readers) mayAsk(t *thing) bool {
 // sameRefund is how undo says of a call that another try of it had a link and was refused: to give back what it names.
 var sameRefund = regexp.MustCompile(` asked for the same to give back (\S+), and gave nothing back`)
 
-// mayBeTheRefund reports whether undo asks about t since it may be the refund of a charge. The saved calls have to say that
-// it was done without a link, and that another try of the same request had one and was refused. It did work, so it stands,
-// and to undo it takes the money again if the charge is back. That is a reason only as long as Standings has a doubt of the
-// very charge that undo names, which is the one that the refused try is linked to.
+// mayBeTheRefund reports whether undo asks about t since it may be the refund of a charge. It did work, so it stands, and
+// to undo it takes the money again if the charge is back. That is a reason only as long as Standings has a doubt of the very
+// charge that undo names.
 func (h *history) mayBeTheRefund(t *thing, s *said) bool {
 	m := sameRefund.FindStringSubmatch(s.reasonFor(t))
-	if m == nil || !t.has(func(x try) bool { return x.record.Compensates == "" && x.record.Status == journal.StatusDone }) {
+	return m != nil && h.isBesideDoubt(t, s, m[1])
+}
+
+// isBesideDoubt reports whether the saved calls say that t was done without a link, and that another try of the same
+// request had one and was refused, and Standings has a doubt of the charge of that link. name is how undo calls the charge,
+// "" for whichever.
+func (h *history) isBesideDoubt(t *thing, s *said, name string) bool {
+	if !t.has(func(x try) bool { return x.record.Compensates == "" && x.record.Status == journal.StatusDone }) {
 		return false
 	}
 	return slices.ContainsFunc(h.things, func(o *thing) bool {
 		return s.standings[o] == mayBeBack && o.has(func(x try) bool {
-			return x.name == m[1] && t.has(func(y try) bool {
+			return (name == "" || x.name == name) && t.has(func(y try) bool {
 				r := y.record
 				return r.Compensates == x.id.Key && y.id.Run == x.id.Run && r.Status == journal.StatusFailed && !isUnknown(r)
 			})
