@@ -12,11 +12,19 @@ import (
 )
 
 func TestBesidePlain(t *testing.T) {
-	turns(t, "false", "waits", "^TestWaits$/./^(same|handle|process)$")
+	turns(t, "false", "waits", "^TestWaits$/^(small|slots|two)$/^(same|handle|process)$")
 }
-func TestBesideRace(t *testing.T) { turns(t, "true", "waits", "^TestWaits$/./^(same|handle|process)$") }
+func TestBesideRace(t *testing.T) {
+	turns(t, "true", "waits", "^TestWaits$/^(small|slots|two)$/^(same|handle|process)$")
+}
 func TestCrowdPlain(t *testing.T) { turns(t, "false", "waits", "^TestWaits$/./^crowd$") }
 func TestCrowdRace(t *testing.T)  { turns(t, "true", "waits", "^TestWaits$/./^crowd$") }
+func TestSignalsPlain(t *testing.T) {
+	turns(t, "false", "waits", "^TestWaits$/^signals$/^(same|handle|process)$")
+}
+func TestSignalsRace(t *testing.T) {
+	turns(t, "true", "waits", "^TestWaits$/^signals$/^(same|handle|process)$")
+}
 func TestAlonePlain(t *testing.T) { turns(t, "false", "waits", "^TestWaits$/./^none$") }
 func TestAloneRace(t *testing.T)  { turns(t, "true", "waits", "^TestWaits$/./^none$") }
 func TestSeedRace(t *testing.T)   { turns(t, "true", "seedbank", "^TestTooFewOf200BuyersPay$") }
@@ -47,6 +55,9 @@ func turns(t *testing.T, race, app, run string) {
 			s := states[(i+round)%len(states)]
 			c := exec.Command(filepath.Join(dir, s), "-test.run="+run, "-test.count=1", "-test.v", "-test.timeout=10m")
 			c.Dir = filepath.Join(root, "apps", app)
+			if race == "false" {
+				c.Env = append(os.Environ(), "WAITS_LONG=1")
+			}
 			began := time.Now()
 			out, err := c.CombinedOutput()
 			result := "green"

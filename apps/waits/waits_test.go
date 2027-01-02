@@ -51,7 +51,7 @@ var (
 			}
 		}
 		return n, nil
-	})
+	}, workflow.Accepts(join))
 	small = workflow.Define("small", func(ctx workflow.Ctx, n int) (int, error) { return steps(ctx, n, 3, 0) })
 	long  = workflow.Define("long", func(ctx workflow.Ctx, n int) (int, error) { return steps(ctx, n, 10, 5*time.Millisecond) })
 )
@@ -232,6 +232,9 @@ func play(t *testing.T, load, app, lock string) {
 		flow, runs = sale, 1
 	case "slots":
 		flow, runs = long, 60
+	}
+	if app == "none" && load != "signals" && os.Getenv("WAITS_LONG") != "" {
+		runs *= 5 // alone, a border of 3 % has to be seen
 	}
 	arg := 0
 	if load == "signals" {
