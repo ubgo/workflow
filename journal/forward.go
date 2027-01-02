@@ -309,7 +309,7 @@ func (v View) mayHaveActed(s Stretch) bool {
 // no key.
 func (v View) effectWithoutKey(s Stretch) string {
 	if end := s.Trace(); end != "" && end != BodyNo && !s.BodyKeyed {
-		return FromBody + " never read its key"
+		return FromBody + " " + neverReadKey
 	}
 	if i := slices.IndexFunc(s.Records, Record.isEffectWithoutKey); i >= 0 {
 		return s.Records[i].Key + " has no key"

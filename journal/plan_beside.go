@@ -24,7 +24,7 @@ func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, 
 		return "", nil
 	}
 	known, sure := map[string]bool{}, map[string]bool{} // by call: what stands or may, and what is known to
-	doubt := map[string]string{}                        // by call: that it may have been given back
+	doubt := map[string]string{}                        // by call: what its aside says
 	for _, x := range v.Stands() {
 		r, ok := s.has(x.Record.Key)
 		if !ok || !x.isOf(s.Instance) || x.GivenBack || r.Compensates != "" ||
@@ -32,7 +32,7 @@ func (v View) besideFailed(s Stretch, from int64, left func(call string) (bool, 
 			continue
 		}
 		known[r.Key], sure[r.Key] = true, sure[r.Key] || x.happened()
-		doubt[r.Key] = cmp.Or(doubt[r.Key], x.doubt().aside())
+		doubt[r.Key] = cmp.Or(doubt[r.Key], x.aside())
 	}
 	var failed, waits, stands []string // waits: failed calls after the last that stands, so far
 	for n, r := range calls[i:] {

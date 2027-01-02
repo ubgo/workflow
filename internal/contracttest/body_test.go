@@ -251,7 +251,7 @@ func TestANoOfAJobSpeaksForOneRequestOnly(t *testing.T) {
 // asks for. The bank is what a real one is: it charges once for each key, and every time
 // for no key.
 func TestAPlanSaysThatAJobDoesItsWorkASecondTime(t *testing.T) {
-	const noKey, newKey = "never read its key: what it did is done again", "NextKey gives it a new key"
+	const noKey, newKey = "what it did under no key is done again", "NextKey gives it a new key"
 	for name, c := range map[string]struct {
 		reads bool     // the body reads its key
 		end   error    // how it ends after the charge

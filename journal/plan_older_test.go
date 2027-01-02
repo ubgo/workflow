@@ -74,7 +74,7 @@ func TestPlanUnknownNamesARefundInDoubt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "charge#0 of attempt 1" + DoubtRefund.aside(); !slices.Contains(p.Unknown, want) {
+	if want := "charge#0 of attempt 1" + asides[DoubtRefund]; !slices.Contains(p.Unknown, want) {
 		t.Errorf("the plan lists %q, want %q in it", p.Unknown, want)
 	}
 }

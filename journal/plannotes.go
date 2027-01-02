@@ -216,13 +216,13 @@ func (p *planner) unknownBefore() []string {
 	var out []string
 	for _, s := range p.view.notEmptied(p.view.Stands()) {
 		if s.in.mayStandPruned(p.view.stretches()[0]) {
-			out = append(out, fmt.Sprintf("generation %d of attempt %d, which was pruned", s.Generation, s.Attempt)+s.doubt().aside())
+			out = append(out, fmt.Sprintf("generation %d of attempt %d, which was pruned", s.Generation, s.Attempt)+s.aside())
 			continue
 		}
 		if !s.isOf(p.view.Instance) || s.Attempt == p.view.Attempt || s.happened() || s.Reached || s.GivenBack {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt)+s.doubt().aside())
+		out = append(out, fmt.Sprintf("%s of attempt %d", cmp.Or(s.Record.Key, "the body"), s.Attempt)+s.aside())
 	}
 	return out
 }
@@ -231,22 +231,41 @@ func (p *planner) unknownBefore() []string {
 // PlannedCall: with nothing to dedupe it, or under the new key that NextKey gives it.
 func (p *planner) noteOnBody() []string {
 	now := p.view.stretches()[0]
-	end := now.Trace()
+	end, twice := now.Trace(), now.perhapsTwice(Record{})
 	switch {
 	case end != BodyDone && end != BodyUnknown:
 		return nil
 	case !now.BodyKeyed:
-		return []string{"the body " + ranWithoutKey}
-	case !p.next[now.BodyKey]:
+		return []string{"the body " + ranWithoutKey + twice}
+	case !p.next[BodyKey(p.view.Instance)]: // the identity: the key has moved on after a no
+		if twice != "" {
+			return []string{"the body is done" + twice + ": ask the provider before it is made again"}
+		}
 		return nil
 	case end == BodyDone:
-		return []string{"the body is done, and NextKey gives it a new key: that does it a second time"}
+		return []string{"the body is done" + twice + ", and NextKey gives it a new key: that does it a second time"}
 	}
 	return []string{"nobody knows whether the body did its work, and NextKey gives it a new key: if it did, that does it a second time"}
 }
 
 // ranWithoutKey is what a plan says of a body that is made again.
-const ranWithoutKey = "ran, saved no call and never read its key: what it did is done again"
+const ranWithoutKey = "ran, saved no call and " + neverReadKey + ": what it did under no key is done again"
+
+// neverReadKey is said of a body whose work no key names for sure. A worker that died in it
+// told nobody whether it read its key.
+const neverReadKey = "never read its key, or its worker was lost before that was known"
+
+// notesOnTwice name the calls that are made again and that two tries may have done: of such a
+// call PlannedCall shows one.
+func (p *planner) notesOnTwice() (notes []string) {
+	now := p.view.stretches()[0]
+	for _, r := range p.calls {
+		if twice := now.perhapsTwice(r); twice != "" && p.runsAgain(r) {
+			notes = append(notes, r.Key+" is done"+twice+": ask the provider before it is made again")
+		}
+	}
+	return notes
+}
 
 // notesOnDone name what the generation's older attempts did that stands, and that the
 // calls of the current attempt do not show: made again without a key or under another
@@ -325,7 +344,7 @@ func (o *olderTries) add(id, name string, s Stand) {
 	if o.names[id] == "" {
 		o.ids, o.names[id] = append(o.ids, id), name
 	}
-	o.attempts[id] = append(o.attempts[id], strconv.Itoa(s.Attempt)+s.doubt().aside())
+	o.attempts[id] = append(o.attempts[id], strconv.Itoa(s.Attempt)+s.aside())
 }
 
 // notes has a line for each place, with every older attempt that did it.
@@ -363,9 +382,9 @@ func (p *planner) secondOne(k string, r Record) string {
 		return ""
 	}
 	if i := slices.IndexFunc(stands, Stand.happened); i >= 0 {
-		return ", and the call is done already" + stands[i].doubt().aside() + ", so that makes a second one" + bothHaveIt
+		return ", and the call is done already" + stands[i].aside() + ", so that makes a second one" + bothHaveIt
 	}
-	return ", and nobody knows whether the call is done" + stands[0].doubt().aside() + ": if it is, that makes a second one" + bothHaveIt
+	return ", and nobody knows whether the call is done" + stands[0].aside() + ": if it is, that makes a second one" + bothHaveIt
 }
 
 // notesOnCharged say of each Do that NextKey names, and that the current attempt asked for,
@@ -454,7 +473,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 		}
 		if end := g.Trace(); end != "" && end != BodyNo && !g.BodyKeyed {
 			told[g.withoutKey(Record{})] = end == BodyDone
-			note("the body%s "+ranWithoutKey, of)
+			note("the body%s "+ranWithoutKey+"%s", of, g.perhapsTwice(Record{}))
 		} else if g.Generation > 1 && (end == BodyDone || end == BodyUnknown) {
 			holds = append(holds, "the body of generation "+strconv.Itoa(g.Generation))
 		}
@@ -466,7 +485,7 @@ func (v View) notesOnNoKey(at string) (notes []string) {
 				}
 				continue
 			}
-			how := "is done"
+			how := "is done" + g.perhapsTwice(r)
 			if r.Status != StatusDone {
 				how = "may have happened"
 			}
@@ -510,7 +529,7 @@ func (v View) notesOnOlder(told map[string]bool, skip func(Stand) bool) (notes [
 		}
 		if s.Pruned {
 			note := fmt.Sprintf("generation %d of attempt %d was pruned, and something it did stands or may%s: "+
-				"with the input it had it is asked for under the same keys, and with another, or where it had no key, it is made beside that", s.Generation, s.Attempt, s.doubt().aside())
+				"with the input it had it is asked for under the same keys, and with another, or where it had no key, it is made beside that", s.Generation, s.Attempt, s.aside())
 			if s.in.Pruned.Children > 0 {
 				note += ". A child it called may be pruned too: such a call fails, and NextKey with the call of the run it is in makes all of it once more under new keys"
 			}
@@ -685,15 +704,15 @@ func (s Standing) madeAgain(told map[string]bool) string {
 			"the call waits for it, and asks again if anything stands. When it ends before the reset is made, your yes covers all that it did: "+
 			"plan again once it has ended", s.Run)
 	case s.Pruned:
-		return fmt.Sprintf("its generation %d was pruned, and what it did%s is made again under a new key", s.Generation, s.doubt().aside())
+		return fmt.Sprintf("its generation %d was pruned, and what it did%s is made again under a new key", s.Generation, s.aside())
 	case s.Word == UndoneDone, isTold(told, id, s.happened()):
 		return ""
 	}
 	told[id] = s.happened()
 	if s.happened() {
-		return what + " of it is done" + s.doubt().aside() + ", and is made again under a new key"
+		return what + " of it is done" + s.aside() + ", and is made again under a new key"
 	}
-	return "nobody knows whether " + what + " of it happened" + s.doubt().aside() + ", and it is made again under a new key"
+	return "nobody knows whether " + what + " of it happened" + s.aside() + ", and it is made again under a new key"
 }
 
 // notesOnLeft say of each Call and Spawn whose input may change what its children
@@ -884,7 +903,7 @@ func whatStands(read ReadRun, l ChildLink, above compensationClaim) (string, err
 			name += fmt.Sprintf(" in attempt %d", s.Attempt)
 		}
 		named[name] = true
-		out = append(out, name+" "+string(s.state()))
+		out = append(out, name+" "+string(s.state())+s.in.perhapsTwice(s.Record))
 		return nil
 	}}.run(l.Run, "", above, !l.Detached)
 	out = append(live, out...)

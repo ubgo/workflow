@@ -258,7 +258,7 @@ func TestForwardUndoing(t *testing.T) {
 		_, err := PlanReset(v, c.req, reader(nil))
 		want(t, name, err, c.no)
 	}
-	for keyed, no := range map[bool]string{true: "", false: "~body never read its key"} {
+	for keyed, no := range map[bool]string{true: "", false: "~body " + neverReadKey} {
 		v := View{Run: "r", Status: RunFailed, Instance: "i", Generation: 1, Attempt: 1, BodyKey: BodyKey("i"), BodyEnd: BodyUnknown, BodyKeyed: keyed, Parent: &Parent{Run: "gone", Undoing: true}}
 		_, err := PlanReset(v, ResetRequest{From: FromBody}, reader(nil))
 		want(t, fmt.Sprint("a plain job that read its key ", keyed), err, no)
@@ -384,7 +384,7 @@ func TestForwardUnrepeatable(t *testing.T) {
 		"that one did a Spawn of an item": {func(k *View) {
 			k.FirstInstance, k.Records = "first", []Record{rec(1, "each#0", StatusDone, kind(KindSpawn)), groupDone("each#0", `{"Succeeded":1,"Children":[{}]}`)}
 		}, false, "back#0 continued as new after it did something"},
-		"its body never read a key":  {func(k *View) { k.Records, k.BodyKey, k.BodyEnd = nil, BodyKey("k"), BodyUnknown }, false, "back#0/~body never read its key"},
+		"its body never read a key":  {func(k *View) { k.Records, k.BodyKey, k.BodyEnd = nil, BodyKey("k"), BodyUnknown }, false, "back#0/~body " + neverReadKey},
 		"its body did, for its work": {func(k *View) { k.Records, k.BodyKey, k.BodyEnd, k.BodyKeyed = nil, BodyKey("k"), BodyUnknown, true }, false, ""},
 	} {
 		kid := View{Run: "kid", Key: "id", Status: RunFailed, Instance: "k", FirstInstance: "k", Generation: 2, Attempt: 1, Records: sent}

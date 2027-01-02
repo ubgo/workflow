@@ -46,8 +46,23 @@ var asides = map[Doubt]string{
 	DoubtRefund: " (it may have been given back)",
 }
 
-// aside is what stands behind the name of a thing in a list, "" without a doubt.
-func (d Doubt) aside() string { return asides[d] }
+// aside is what stands behind the name of a thing in a list: that it may be given back already,
+// and that it may have been done twice. "" when nothing says so.
+func (s Stand) aside() string { return asides[s.doubt()] + s.in.perhapsTwice(s.Record) }
+
+// perhapsTwice says of call r of the stretch, or of its body (the zero Record), that is done,
+// that an earlier try may have done it too: that one got no answer, and no key tells the
+// provider that the two are one. Else it is "".
+func (s Stretch) perhapsTwice(r Record) string {
+	twice := r.Status == StatusDone && r.Unsure && !r.hasNoEffect()
+	if r.Key == "" {
+		twice = s.Trace() == BodyDone && s.BodyTwice
+	}
+	if !twice {
+		return ""
+	}
+	return " (perhaps twice: an earlier try got no answer, and no key ties the two)"
+}
 
 // workOfGone names what a run did that nobody can read any more, for the end that its parent
 // hears. The parent names it only once it gave the call back.
@@ -59,9 +74,9 @@ func (s Stand) known() string {
 	case d == DoubtUndo:
 		return string(EffectUndoBegan)
 	case s.happened() && d == DoubtRefund:
-		return "is done, and may have been given back"
+		return "is done" + s.in.perhapsTwice(s.Record) + ", and may have been given back"
 	case s.happened():
-		return "is done and stands"
+		return "is done and stands" + s.in.perhapsTwice(s.Record)
 	case d == DoubtRefund:
 		return "may have happened, and may have been given back"
 	}
