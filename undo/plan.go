@@ -310,7 +310,7 @@ func (p *planner) refuseMissingGenerations(v journal.View, prefix string) {
 			why := "generation " + strconv.Itoa(s.Generation) + " of run " + string(v.Run) + " was pruned, so its effects cannot be told"
 			out := hadUndo(v.UndoBeganOver(s)) + p.byHandOf(v, s)
 			if left.GaveBack {
-				out = "the flow gave something back in it, or may have, so ask the provider first: " + out
+				out = "something was given back in it or below it, or may have been, so ask the provider first: " + out
 			}
 			p.refuse(path, "", c, why, out)
 		}
