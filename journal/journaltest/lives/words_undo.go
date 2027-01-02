@@ -169,7 +169,7 @@ const askedWithoutAction = "undo was asked without the action of an undo that wa
 // holdWithoutActions is a program that has none of the undo actions, asked after an undo was cut off. The bank may
 // have given a charge back to that undo, which never heard of it. What undo says then of such a charge has to tell
 // of the undo that began, or a person who reads it gives the money back once more. Where the bank refused, nothing is
-// back, and nothing has to be said.
+// back, and nothing has to be said. A program that has the actions sees the same in the plan.
 func (m *wordLife) holdWithoutActions() {
 	st := m.coded(m.st)
 	knows, _ := undo.Plan(bg, st, m.id, m.actions())
@@ -178,6 +178,9 @@ func (m *wordLife) holdWithoutActions() {
 		began, missing := m.st.View(bg, e.Undo.ID)
 		if missing != nil || !m.hasGivenBackTo(began.Instance) {
 			continue
+		}
+		if !e.Undone && !e.Began {
+			m.lie("a plan of undo does not show that the bank was asked to give a charge back", "%+v", e)
 		}
 		i := slices.IndexFunc(lacks.NotCovered, func(n undo.NotCovered) bool { return n.Key == e.Key })
 		if i < 0 {
