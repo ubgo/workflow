@@ -12,11 +12,12 @@ import (
 func TestEveryTextTellsOfADoubt(t *testing.T) {
 	const refunded, undone, flat = "may have been given back", "undo", ""
 	charge, parcel := does("charge#0", "i/charge", keyed), does("parcel#0", "kid", kind(KindCall))
+	in := &Stretch{}
 	things := map[string]Stand{
-		"a call that is done":           Stand{Record: charge, Done: true},
-		"a call of which nobody knows":  Stand{Record: does("charge#0", "i/charge", keyed, func(r *Record) { r.Status = StatusFailed })},
-		"a child":                       Stand{Record: parcel, Done: true},
-		"the work of a body":            Stand{},
+		"a call that is done":           Stand{Record: charge, Done: true, in: in},
+		"a call of which nobody knows":  Stand{Record: does("charge#0", "i/charge", keyed, func(r *Record) { r.Status = StatusFailed }), in: in},
+		"a child":                       Stand{Record: parcel, Done: true, in: in},
+		"the work of a body":            Stand{in: in},
 		"a generation that was deleted": Stand{Pruned: true, in: &Stretch{Pruned: &PrunedStretch{}}},
 	}
 	states := map[string]struct {
