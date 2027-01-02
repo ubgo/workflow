@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,6 +101,11 @@ func (w *world) work(ctx context.Context) (leave func(), err error) {
 	return g.Wait, nil
 }
 
+func often() time.Duration { return pause }
+
+// seldom is the quiet time of an app that saves now and then.
+func seldom() time.Duration { return 1500*time.Millisecond + rand.N(1500*time.Millisecond) }
+
 // write is one write of the app. It returns how long it took, and whether the file was refused.
 func write(ctx context.Context, db *sql.DB) (time.Duration, bool, error) {
 	began := time.Now()
@@ -113,8 +119,16 @@ func write(ctx context.Context, db *sql.DB) (time.Duration, bool, error) {
 }
 
 // client writes as the app does, and says "W <microseconds> <refused>" for each write. With a run
-// it sends that run a signal after each write, as a shop does; else it writes until stop.
-func client(ctx context.Context, db *sql.DB, eng *engine.Engine, run string, stop <-chan struct{}, say func(time.Duration, bool)) error {
+// it sends that run a signal after each write, as a shop does; else it writes until stop, and
+// is quiet for rest() after each.
+func client(ctx context.Context, db *sql.DB, eng *engine.Engine, run string, rest func() time.Duration, stop <-chan struct{}, say func(time.Duration, bool)) error {
+	if run == "" {
+		select {
+		case <-stop:
+			return nil
+		case <-time.After(rest()):
+		}
+	}
 	for i := 0; run == "" || i < signals; i++ {
 		took, refused, err := write(ctx, db)
 		if err != nil {
@@ -130,7 +144,7 @@ func client(ctx context.Context, db *sql.DB, eng *engine.Engine, run string, sto
 		select {
 		case <-stop:
 			return nil
-		case <-time.After(pause):
+		case <-time.After(rest()):
 		}
 	}
 	return nil
@@ -171,7 +185,7 @@ func TestRole(t *testing.T) {
 		}
 		close(stop)
 	}()
-	err = client(ctx, w.db, w.eng, run, stop, func(d time.Duration, no bool) { fmt.Printf("W %d %v\n", d.Microseconds(), no) })
+	err = client(ctx, w.db, w.eng, run, often, stop, func(d time.Duration, no bool) { fmt.Printf("W %d %v\n", d.Microseconds(), no) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +227,7 @@ func begin(t *testing.T, role, path, lock, run string) *process {
 
 // play gives a worker a load, lets the app write beside it, and prints one line. app is none,
 // same (the worker's own *sql.DB), handle (a second one), crowd (20 writers
-// at once on a second one) or process.
+// at once on a second one), seldom (one write after each quiet time of 1.5 to 3 s) or process.
 func play(t *testing.T, load, app, lock string) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -233,8 +247,13 @@ func play(t *testing.T, load, app, lock string) {
 	case "slots":
 		flow, runs = long, 60
 	}
-	if app == "none" && load != "signals" && os.Getenv("WAITS_LONG") != "" {
-		runs *= 5 // alone, a border of 3 % has to be seen
+	if os.Getenv("WAITS_LONG") != "" { // a mend that acts every few seconds has to act in each play
+		switch load {
+		case "small", "two":
+			runs *= 5
+		case "slots":
+			runs *= 10
+		}
 	}
 	arg := 0
 	if load == "signals" {
@@ -309,21 +328,24 @@ func play(t *testing.T, load, app, lock string) {
 	case "none":
 		over <- nil
 	case "same":
-		go func() { over <- client(ctx, w.db, w.eng, run, stop, say) }()
-	case "handle", "crowd":
+		go func() { over <- client(ctx, w.db, w.eng, run, often, stop, say) }()
+	case "handle", "crowd", "seldom":
 		db, err := sql.Open("sqlite", "file:"+path+busy+lock)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer db.Close()
-		writers := 1
+		writers, rest := 1, often
+		if app == "seldom" {
+			rest = seldom
+		}
 		if app == "crowd" {
 			writers = 20
 		}
 		var all sync.WaitGroup
 		errs := make([]error, writers)
 		for i := range writers {
-			all.Go(func() { errs[i] = client(ctx, db, w.eng, run, stop, say) })
+			all.Go(func() { errs[i] = client(ctx, db, w.eng, run, rest, stop, say) })
 		}
 		go func() { all.Wait(); over <- errors.Join(errs...) }()
 	case "process":
@@ -375,8 +397,8 @@ func TestWaits(t *testing.T) {
 			if strings.HasSuffix(lock, "immediate") && (load == "slots" || load == "two") {
 				continue
 			}
-			for _, app := range []string{"none", "same", "handle", "process", "crowd"} {
-				if app == "crowd" && load != "small" {
+			for _, app := range []string{"none", "same", "handle", "process", "seldom", "crowd"} {
+				if app == "crowd" && load != "small" || app == "seldom" && load == "signals" {
 					continue
 				}
 				t.Run(load+"/"+app+"/"+lock[9:], func(t *testing.T) { play(t, load, app, lock) })

@@ -88,8 +88,9 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 		log:      hostkit.KeptLog(c.log),
 		nodeRows: c.nodeRows,
 	}
-	s.gate = &gate{bounds: oneWrite}
+	s.gate = &gate{bounds: oneWrite, rest: &rest{}}
 	if s.pg() {
+		s.gate.rest = nil
 		s.gate.bounds = func() (work, all int) { return poolBounds(db.Stats().MaxOpenConnections, int(s.listening.Load())) }
 	}
 	s.clock = &dbClock{db: db, query: "SELECT " + s.base.NowMicros(), fixed: c.clock}

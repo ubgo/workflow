@@ -11,23 +11,29 @@ import (
 	"time"
 )
 
-func TestBesidePlain(t *testing.T) {
-	turns(t, "false", "waits", "^TestWaits$/^(small|slots|two)$/^(same|handle|process)$")
+// TestTurns/<load>/<lock>/<apps>/<plain or race> plays one group of package waits.
+func TestTurns(t *testing.T) {
+	for _, load := range []string{"signals", "small", "slots", "two", "all"} {
+		for _, lock := range []string{"deferred", "immediate", "any"} {
+			for apps, which := range map[string]string{"beside": "same|handle|process|seldom", "crowd": "crowd", "alone": "none"} {
+				for kind, race := range map[string]string{"plain": "false", "race": "true"} {
+					t.Run(load+"/"+lock+"/"+apps+"/"+kind, func(t *testing.T) {
+						l, k := "^"+load+"$", "^"+lock+"$"
+						if load == "all" {
+							l = "."
+						}
+						if lock == "any" {
+							k = "."
+						}
+						turns(t, race, "waits", "^TestWaits$/"+l+"/^("+which+")$/"+k)
+					})
+				}
+			}
+		}
+	}
 }
-func TestBesideRace(t *testing.T) {
-	turns(t, "true", "waits", "^TestWaits$/^(small|slots|two)$/^(same|handle|process)$")
-}
-func TestCrowdPlain(t *testing.T) { turns(t, "false", "waits", "^TestWaits$/./^crowd$") }
-func TestCrowdRace(t *testing.T)  { turns(t, "true", "waits", "^TestWaits$/./^crowd$") }
-func TestSignalsPlain(t *testing.T) {
-	turns(t, "false", "waits", "^TestWaits$/^signals$/^(same|handle|process)$")
-}
-func TestSignalsRace(t *testing.T) {
-	turns(t, "true", "waits", "^TestWaits$/^signals$/^(same|handle|process)$")
-}
-func TestAlonePlain(t *testing.T) { turns(t, "false", "waits", "^TestWaits$/./^none$") }
-func TestAloneRace(t *testing.T)  { turns(t, "true", "waits", "^TestWaits$/./^none$") }
-func TestSeedRace(t *testing.T)   { turns(t, "true", "seedbank", "^TestTooFewOf200BuyersPay$") }
+
+func TestSeedRace(t *testing.T) { turns(t, "true", "seedbank", "^TestTooFewOf200BuyersPay$") }
 
 // turns does not fail when a play is red: the plays are read from what it prints.
 func turns(t *testing.T, race, app, run string) {
