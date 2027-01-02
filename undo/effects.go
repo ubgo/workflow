@@ -100,6 +100,7 @@ func (w *runPlanner) refuseEffect(r callRecord, covered compensation, why, out s
 		}
 		out = run.wayOut(out)
 	}
+	out = w.sameAsRefund(r) + out
 	if refused := w.refusedOf(r); covered.by != "" && refused != "" {
 		covered.by = refused + covered.by
 	}
@@ -357,6 +358,30 @@ func (w *runPlanner) refusedOf(r callRecord) string {
 		if c.Compensates == r.Key && c.instance == r.instance && c.oldAttempt == r.oldAttempt && c.Declined() && !c.OnlyLooks() && !c.gaveBack {
 			return w.path(c.name) + " was refused, and "
 		}
+	}
+	return ""
+}
+
+// sameAsRefund says of effect r, for the way out, that another try of the same request was made
+// to give a call back and gave nothing back, "" when none was. r may be that refund then, sent
+// by code without the link: who passes over r alone has undo give the call back a second time.
+func (w *runPlanner) sameAsRefund(r callRecord) string {
+	if r.Compensates != "" || r.Request == "" {
+		return ""
+	}
+	for _, c := range slices.Backward(w.calls) {
+		if c.Request != r.Request || c.Action != r.Action || c.Compensates == "" || c.OnlyLooks() || c.gaveBack {
+			continue
+		}
+		i := slices.IndexFunc(w.calls, func(o callRecord) bool {
+			return o.Key == c.Compensates && o.instance == c.instance && o.oldAttempt == c.oldAttempt
+		})
+		if i < 0 {
+			continue
+		}
+		paid := w.path(w.calls[i].name)
+		return w.path(c.name) + " asked for the same to give back " + paid + ", and gave nothing back: if this one did, pass its name and " +
+			paid + " to undo.Skip, or " + paid + " is given back twice; if not, "
 	}
 	return ""
 }

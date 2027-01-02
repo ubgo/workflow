@@ -565,6 +565,7 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 - `engine`, `sqlstore/outbox`: a `StartInterceptor` that returned no run and no error without calling `next` made a start look done: `Start` gave a handle without an id, and a relay deleted the outbox entry, so its run was never started. That is `ErrMisuse` now, as it was for children and schedules, and the entry stays. When `next` was called and only its answer was dropped, `Start` returns the run that was made.
 - `engine`: the workers of an engine share one listener. With `WithListener` each worker kept a connection of the Postgres pool, so a program with as many workers as connections had none left for work, and the log did not say why. `sqlstore` refuses a listener that would take the last connection of its pool, and the log names the numbers; workers then look once a poll.
 - `sqlstore/outbox`: the log of a relay says where a panic in code of the app came from, as `stack`.
+- `undo`: a refund that worked without its link, while another try of the same request had the link and was refused, was asked about alone: who named it in `Skip` had the payment given back a second time. The refusal names the payment too, and says that both belong in `Skip`.
 
 ## [0.3.0, every module] - not released yet
 
