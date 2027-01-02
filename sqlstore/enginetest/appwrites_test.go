@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +28,7 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 			loc := e.Loc(t)
 			ctx, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 			var wg sync.WaitGroup
-			var saved atomic.Int64 // writes of the stores
+			saved := make(chan struct{}) // a write of a store, told to an app that listens
 			defer wg.Wait()
 			defer stop()
 			for range stores {
@@ -45,7 +44,10 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 								t.Errorf("a write of the store: %v", err)
 								return
 							}
-							saved.Add(1)
+							select {
+							case saved <- struct{}{}:
+							default:
+							}
 						}
 					})
 				}
@@ -58,8 +60,13 @@ func TestTheAppWritesBesideABusyStore(t *testing.T) {
 			var longest time.Duration
 			for i := range writes {
 				// Not in the rest that the write before met: the stores are at work again.
-				seen := saved.Load()
-				until(t, ctx, "the next writes of the stores", func() bool { return saved.Load() >= seen+3 })
+				for range 3 {
+					select {
+					case <-saved:
+					case <-ctx.Done():
+						t.Fatal("the stores write no more")
+					}
+				}
 				q := "INSERT INTO orders DEFAULT VALUES"
 				if i == 0 {
 					q = "CREATE TABLE orders (id INTEGER PRIMARY KEY)"
