@@ -151,6 +151,7 @@ func build(db *sql.DB, d sqlb.Dialect, opts []Option) (*Outbox, error) {
 	if o.base.Schema != "" && engine != sqlb.DialectPostgres {
 		return nil, fmt.Errorf("%w: WithSchema is for Postgres", ErrInvalid)
 	}
+	o.log = hostkit.KeptLog(o.log)
 	o.base = dbx.New(d, o.base.Schema, o.base.Prefix, tableStem)
 	return o, nil
 }

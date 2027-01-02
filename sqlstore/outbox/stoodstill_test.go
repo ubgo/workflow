@@ -3,6 +3,8 @@ package outbox
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"log/slog"
 	"testing"
 	"time"
 	"unsafe"
@@ -48,5 +50,31 @@ func TestARelayThatStoodStillAsksForItsEntryAgain(t *testing.T) {
 				t.Errorf("%s: %d starts after %d writes, %d done; want one start after the lease was renewed", name, starts, before, n)
 			}
 		}
+	}
+}
+
+// noLog is a log handler that panics at each line.
+type noLog struct{ slog.Handler }
+
+func (noLog) Enabled(context.Context, slog.Level) bool  { return true }
+func (noLog) Handle(context.Context, slog.Record) error { panic("no disk") }
+
+// The start of an entry fails, and so does the log handler that hears of it. The relay goes on with the next.
+func TestABrokenLogHandlerStopsNoRelay(t *testing.T) {
+	db := sql.OpenDB(&ctxDriver{})
+	defer db.Close()
+	o, err := New(db, sqlb.PostgresDialect{}, WithLogger(slog.New(noLog{slog.DiscardHandler})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	starts := 0
+	start := func(context.Context, workflow.Host, []byte, []workflow.StartOption) (workflow.RunRef, error) {
+		starts++
+		return workflow.RunRef{}, errors.New("no")
+	}
+	r := &Relay{o: o, timeout: time.Second, host: noRuns{}, routes: map[string]Route{"f": {start: start}}}
+	batch := []*entry{{id: "a", flow: "f", labels: "{}"}, {id: "b", flow: "f", labels: "{}"}}
+	if _, _, err := r.deliver(t.Context(), batch, "token", time.Now().Add(time.Hour)); err != nil || starts != 2 {
+		t.Errorf("%d starts, %v; want both", starts, err)
 	}
 }

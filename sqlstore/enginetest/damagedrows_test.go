@@ -2,6 +2,7 @@ package enginetest_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"slices"
@@ -398,6 +399,28 @@ func TestADamagedRunStopsNoMoveOfTheOthers(t *testing.T) {
 		table := e.Table(r.loc, "runs")
 		if got := r.count("SELECT COUNT(*) FROM " + table + " WHERE pin = 2"); got != 2 {
 			t.Errorf("%d runs are pinned to version 2, want 2", got)
+		}
+	})
+}
+
+// noLog is a log handler that panics at each line.
+type noLog struct{ slog.Handler }
+
+func (noLog) Enabled(context.Context, slog.Level) bool  { return true }
+func (noLog) Handle(context.Context, slog.Record) error { panic("no disk") }
+
+// TestABrokenLogHandlerStopsNoClaim: a claim names a run that it cannot read in the log, and
+// the handler of the app panics. The claim takes the other run.
+func TestABrokenLogHandlerStopsNoClaim(t *testing.T) {
+	enginetest.Each(t, func(t *testing.T, e enginetest.Engine) {
+		r := newRig(t, limited(t, time.Minute), e, nil, sqlstore.WithLogger(slog.New(noLog{slog.DiscardHandler})))
+		bad, good := r.create("plan"), r.create("plan")
+		q := "UPDATE " + e.Table(r.loc, "runs") + " SET state = " + ph(e, 1) + " WHERE id = " + ph(e, 2)
+		if _, err := r.s.DB().ExecContext(r.ctx, q, []byte("not json"), string(bad)); err != nil {
+			t.Fatal(err)
+		}
+		if cs := r.claim(10, "plan"); len(cs) != 1 || cs[0].Row.ID != good {
+			t.Errorf("a claim took %d runs, want the one that can be read", len(cs))
 		}
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow/clock"
+	"github.com/ubgo/workflow/internal/hostkit"
 )
 
 // DefaultMaxBody bounds a write's JSON body.
@@ -109,6 +110,7 @@ func NewHandler[P any](a *Admin, auth Auth[P], opts ...HandlerOption) (http.Hand
 			o(&cfg)
 		}
 	}
+	cfg.log = hostkit.KeptLog(cfg.log)
 	if cfg.maxBody <= 0 {
 		cfg.maxBody = DefaultMaxBody
 	}

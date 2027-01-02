@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ubgo/sqlb"
+	"github.com/ubgo/workflow/internal/hostkit"
 	"github.com/ubgo/workflow/journal"
 	"github.com/ubgo/workflow/sqlstore/internal/dbx"
 )
@@ -84,7 +85,7 @@ func Open(db *sql.DB, d sqlb.Dialect, opts ...Option) (*Store, error) {
 		base:     dbx.New(d, c.schema, c.prefix, stems...),
 		listener: c.listener,
 		notify:   engine == sqlb.DialectPostgres && !c.noNotify,
-		log:      c.log,
+		log:      hostkit.KeptLog(c.log),
 		nodeRows: c.nodeRows,
 	}
 	s.gate = &gate{bounds: oneWrite}
