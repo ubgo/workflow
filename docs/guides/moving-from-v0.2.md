@@ -422,18 +422,18 @@ Search for anything else on [pkg.go.dev](https://pkg.go.dev/github.com/ubgo/work
 - **The function runs again from its top.** A v0.2 step ran, and its output was passed on. A flow starts over after each wait, and only its calls are remembered. Code that moves out of a step into the flow must [decide only on what is saved](../concepts/determinism.md): put the clock, random numbers and database reads into a `Run`.
 - **A `defer` runs at each pause.** In a step it ran once per try. Keep it for closing things, and put a message into a call.
 - **`Retry` does not repeat the function.** In v0.3 `Retry` on `Define` is for calls, and a job without calls is tried once. Give a plain job `JobRetry`. From its first call on, it needs `Retry`.
-- **`Jitter` goes both ways.** In v0.2 a `Jitter` of 0.2 made a delay up to 20% shorter. In v0.3 it is up to 20% shorter or longer, so a try can come later than before.
+- **`Jitter` goes both ways.** In v0.2 a `Jitter` of 0.2 made a delay up to 20% shorter. In v0.3 it is up to 20% shorter or longer.
 - **Delays double.** In v0.2 a `Backoff` without a `Factor` stayed the same. For a constant delay give `Max` the value of `Initial`.
 - **`Until` also holds after a stop.** In v0.3 no try starts later than that, even when the program was down in between. The run then fails and waits for a person, see [Late tries](../concepts/errors-and-retries.md#late-tries). For work that may be late, use `Attempts` alone.
-- **Snoozes are counted.** A v0.2 step could snooze for ever, up to 30 days at a time. In v0.3 the 101st snooze of a call or a job fails it. If you poll for days, snooze longer, or write a loop with `Sleep` and a `Do`.
+- **Snoozes are counted.** A v0.2 step could snooze for ever, up to 30 days at a time. In v0.3 the 101st fails the call or job. If you poll for days, snooze longer, or write a loop with `Sleep` and a `Do`.
 - **`Timeout` on `Define` is for the whole run.** In v0.2 `Workflow.Timeout` was the default for each step. Put `Timeout` on the calls.
-- **`Attempt` counts something else.** `StepInfo.Attempt` counted tries. `RunInfo.Attempt` is 1 for a new run and grows only when somebody resets it. If your code acts on the last try, act on the error that the call returns: it always comes after the last try.
+- **`Attempt` counts something else.** `StepInfo.Attempt` counted tries. `RunInfo.Attempt` is 1 for a new run and grows only when somebody resets it. Act on the error that the call returns: it comes after the last try.
 
 **Around them:**
 
 - **A failed run keeps its key.** In v0.2 the key was free as soon as the run had failed, and the next enqueue started a new run. In v0.3 a failed run waits for a person, who can continue it, [reset it from a call](../concepts/recovery.md) or cancel it. Until then `Start` with that key returns [`ErrExists`](https://pkg.go.dev/github.com/ubgo/workflow#pkg-variables). If the work should simply start again, cancel the failed run first.
 - **A second start is an error you can see.** v0.2 returned the first run and no error. v0.3 returns the first run's handle and `ErrExists`, and `ErrKeyConflict` if the input is another one. Treat the first as success, as before, unless the run it names has failed.
-- **An action starts a flow once per input.** A second start without a `Key` finds the run of the first one and says `ErrExists`. For two equal runs give each a `Key`, with `KeepKey`.
+- **An action starts a flow once per input.** For two equal runs give each a `Key` with `KeepKey`; else the second start says `ErrExists`.
 - **A signal has one receiver.** One v0.2 event woke every run that waited for its name and key, and an event nobody waited for was no error. `Send` names one run, and returns `ErrNotFound` or `ErrRunEnded` when it cannot reach it. Keep the run's ref beside your refund, or start the run with a key and [`KeepKey`](https://pkg.go.dev/github.com/ubgo/workflow#KeepKey) and send to that. A key without `KeepKey` is refused.
 - **Equal limit keys share a limit.** A v0.2 limit belonged to its workflow unless it had a `Scope`. In v0.3 two flows whose keys are both `acct-7` share the slots. Put the flow's name into the key if you do not want that.
 - **A run stays on its version.** A v0.2 worker took runs of all older versions unless you set `MinVersion`. In v0.3 only a body with the run's version takes it, or one with `UpgradeFrom`. Read [Versions](../concepts/versions.md) before the first change after the move.
