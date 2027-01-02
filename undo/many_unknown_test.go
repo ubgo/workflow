@@ -8,16 +8,14 @@ import (
 	"time"
 
 	"github.com/ubgo/workflow"
-	"github.com/ubgo/workflow/journal"
-	"github.com/ubgo/workflow/memory"
 	"github.com/ubgo/workflow/undo"
 )
 
 // shipping is an order that ships n parcels, pays and takes the money back, and ships n more.
 // No parcel gets an answer, and before each the flow looks at something, without a key.
-func shipping(t *testing.T, n int) (store journal.InlineStore, ship act) {
+func shipping(t *testing.T, n int) (store testStore, ship act) {
 	t.Helper()
-	store = memory.New().Inline()
+	store = newStore()
 	ship = act{name: "ship", keyed: true, book: &book{}, fail: func(string) error { return errors.New("no answer") }}
 	pay, back := act{name: "pay", keyed: true, book: &book{}}, act{name: "back", keyed: true}
 	fl := workflow.Define("order", func(ctx workflow.Ctx, _ string) (string, error) {
