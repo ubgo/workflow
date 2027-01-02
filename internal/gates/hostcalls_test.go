@@ -50,7 +50,8 @@ var hostCalls = map[string]hostCall{
 	"journal.Observer": {noCtx, []string{
 		"engine/notice.go notice", "engine/notice.go notify", "engine/notice.go observer", "hook.go guardHost", "inline_pass.go notifyAll",
 	}},
-	"journal.PassRequest.Observe": {noCtx, []string{"history.go put", "hook.go guardHost"}},
+	"journal.PassRequest.Observe":     {noCtx, []string{"history.go put", "hook.go guardHost"}},
+	"journal.PassRequest.StandsStill": {noCtx, []string{"branch.go waitLeft", "hook.go guardHost"}},
 	"journal.Hooks": {noCtx + "; that of Before is the try's, which nobody ends for it", []string{
 		"hook.go before", "hook.go after", "hook.go watchHooks", "engine/notice.go hooksOf",
 	}},

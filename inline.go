@@ -109,6 +109,9 @@ func WithErrors(t *ErrorCodes) InlineOption {
 // job, or a branch of [Go] that computes or is blocked. A call is waited for until it
 // returns. As long is also how long a pass in which no call and no codec or store
 // works may stand still before it counts as stuck. 0 or less is the default, five seconds.
+//
+// A body that is over waits without an end for a branch that stands still, since the branch may
+// compute: end it on every way out (see [Go]), or end the ctx of RunInline.
 func Grace(d time.Duration) InlineOption { return inlineFunc(func(r *inlineRun) { r.grace = d }) }
 
 // RunIDOf names the run. With the id of a saved run it continues that run as

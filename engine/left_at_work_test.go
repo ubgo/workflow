@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +56,54 @@ func TestAJobLeftAtWorkIsLogged(t *testing.T) {
 					t.Errorf("the log says %q, want one line with %s", said, want)
 				}
 			}
+		})
+	}
+}
+
+// A body that failed is over, but its branch waits on a channel that nobody closes. Nothing ends
+// the run, since the branch might compute, so the log says it, with the error that nobody saved
+// yet, and says it again. A cancel frees the run. A branch that comes back lets it end as the
+// body said.
+func TestABranchThatStandsStillIsLogged(t *testing.T) {
+	const line = "a Go branch of it stands still"
+	for name, comesBack := range map[string]bool{"it is blocked": false, "it computes for long": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, engine.Grace(20*time.Millisecond))
+			items := make(chan string)
+			if !comesBack {
+				defer close(items)
+			}
+			fl := workflow.Define("pack", func(ctx workflow.Ctx, _ in) (out, error) {
+				workflow.Go(ctx, func(workflow.Ctx) (string, error) { return <-items, nil })
+				return out{}, errors.New("no courier")
+			})
+			r.worker(r.eng, defs(fl))
+			h, err := fl.Start(r.ctx, r.eng, in{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.eventually("two warnings", func() bool { return strings.Count(r.log.String(), line) > 1 })
+			if s := r.status(h.Ref()); s != workflow.StatusRunning {
+				t.Fatalf("setting: the run is %s while its branch is at work", s)
+			}
+			for l := range strings.Lines(r.log.String()) {
+				if !strings.Contains(l, line) {
+					continue
+				}
+				for _, want := range []string{`"level":"WARN"`, string(h.Ref().ID), `"flow":"pack"`, "over_for", "no courier"} {
+					if !strings.Contains(l, want) {
+						t.Errorf("the log says %q, want %s in it", l, want)
+					}
+				}
+			}
+			want := workflow.StatusCancelled
+			if comesBack {
+				want = workflow.StatusFailed
+				close(items)
+			} else if err := r.eng.Cancel(r.ctx, h.Ref()); err != nil {
+				t.Fatal(err)
+			}
+			r.eventually("the run to end", func() bool { return r.status(h.Ref()) == want })
 		})
 	}
 }

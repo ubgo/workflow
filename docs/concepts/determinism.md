@@ -154,10 +154,13 @@ Goroutines *inside* an action are fine. They make no saved calls.
 
 ### Do not compute for long in a branch
 
-Put a long computation inside a `Run`, not in plain Go between calls. The library cannot see plain Go working, so it takes a pass where no call and no codec or store works for five seconds (the option [Grace](https://pkg.go.dev/github.com/ubgo/workflow#Grace)) as stuck. Then one of two things happens:
+Put a long computation inside a `Run`, not in plain Go between calls. The library cannot see plain Go working, so it takes a pass where no call and no codec or store works for five seconds (the option [Grace](https://pkg.go.dev/github.com/ubgo/workflow#Grace)) as stuck. Then one of three things happens:
 
 - The function already waits for something: the branch is left behind, and the next pass starts it again from its beginning. That pass comes with a signal, a timer or the next try of a call, and at the latest after a pause of a minute that grows to an hour. The worker logs a warning.
 - The function wants to make a new call, while the branch has not yet come back to a call it saved earlier: the run stops as changed. The message says `waited 5s while no call ran`. Nothing in the code changed, so a new version does not help here: raise the grace and run it again. On a worker that is [`engine.Grace`](https://pkg.go.dev/github.com/ubgo/workflow/engine#Grace), which also makes each stop longer: keep it below the stop time of your platform. For later runs, put the computation inside a `Run`, in a new version.
+- The function is over, with a result or an error: the run waits for the branch, however long it takes, and the worker logs a warning with the error.
+
+A branch that is blocked, such as on a channel that the function never closed, looks the same. In the third case its run then never ends, keeps its slot, and its error is not saved. So close the channel in a `defer`, which also runs when a call before it failed. To free a run that stands so, cancel it.
 
 ## Deferred functions
 

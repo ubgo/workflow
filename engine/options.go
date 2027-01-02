@@ -143,6 +143,10 @@ func InterceptStart(fns ...workflow.StartInterceptor) Option {
 // computes or is blocked. As long is also how long a pass in which no call and no codec or store
 // works may stand still before it counts as stuck. 0 or less is the default, five seconds.
 //
+// A body that is over waits without an end for a branch that stands still, since the branch may
+// compute: after the Grace this worker logs a warning with the error of the body, and again
+// later. Cancel the run if the branch is blocked (see [workflow.Go]).
+//
 // A call is waited for until it returns, however long that is. To give your calls time at a
 // deploy, call [Worker.Drain] with a later deadline: when that is over, the ctx of each call
 // ends at once, and no Grace puts that off. For the body of a plain job too the ctx ends

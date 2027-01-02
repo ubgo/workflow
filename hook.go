@@ -98,6 +98,11 @@ func (p *pass) guardHost() {
 			_ = p.host("an Observer", func() error { o(ob); return nil })
 		}
 	}
+	if f := p.req.StandsStill; f != nil {
+		p.req.StandsStill = func(over time.Duration, saved *journal.SavedError) {
+			_ = p.host("StandsStill", func() error { f(over, saved); return nil })
+		}
+	}
 	if s := p.req.Starter; s != nil {
 		h := hostStarter{p, s}
 		if d, ok := s.(journal.Driver); ok {

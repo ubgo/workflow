@@ -159,6 +159,9 @@ All notable changes to `github.com/ubgo/workflow` and its modules are documented
 
 ### Fixed
 
+- The plan of a reset of a plain job said nothing when `NextKey` with `~body` makes it pay a second time, once its key had moved on after a no.
+- The plan of a reset says of a call that is done, and that sends no key, when an earlier try of it got no answer: two of it may stand, and the plan showed one. So it does for the body of a plain job and for the calls of a child.
+- A worker warns when the body of a flow is over, but a `Go` branch of it stands still, such as on a channel that the body never closed: the run cannot end, and nothing said so or named the error of the body. `journal.PassRequest.StandsStill` tells a host of your own. The run still waits for the branch, which may compute: cancel it when the branch is blocked.
 - `RunInline` with `DryRun` and a clock that is set by hand, such as `clock.Fake`, moved the clock past a wait that nobody answered, and the flow heard of a timeout. It ends with `ErrWaiting` at once and leaves the clock alone, as its doc says.
 - `journal.ResetPlan.Notes` names each kept call that is between two tries or was cut off. The reset keeps it and its next try is made, so a mail with no key could go out twice, and the plan said only that it was kept.
 - `journal.ResetPlan.Mark` changes with each try that a waiting call or job of the run makes, as it did for its children. A reset with `Seen` went through though another charge might have been made since the plan was shown.

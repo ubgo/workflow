@@ -38,6 +38,12 @@ type Future[T any] struct {
 // Call Get on every Future. The run waits for its branches, but an error that no
 // Get returned changes nothing: the run ends as the body says, done for example,
 // although a call in the branch failed. An engine logs a warning then.
+//
+// A branch must come to its end on every way out of the body, also when a call before failed or
+// the body panicked. One that waits for the body through plain Go, such as on a channel that the
+// body did not close, holds the run for ever, and the error of the body is not saved: an engine
+// logs a warning after the grace, and again later. So close such a channel in a defer. A run that
+// stands so is freed by a cancel.
 func Go[T any](ctx Ctx, fn func(ctx Ctx) (T, error)) *Future[T] {
 	u := &Future[T]{done: make(chan struct{})}
 	fail := func(err error) *Future[T] {
@@ -399,6 +405,37 @@ func (c *crew) waitParked(settled <-chan struct{}) {
 		}
 		p.mu.Unlock()
 	}
+}
+
+// waitLeft waits for the branches of a body that is over, with its error, if any. A branch that
+// is blocked for ever, such as on a channel that the body feeds, looks the same as one that
+// computes for long, which must not be cut, so nothing ends the wait but a fault or a cancel. Once
+// nothing moved for the grace the host is told, and again each time that the wait has doubled,
+// or after an hour more.
+func (c *crew) waitLeft(settled <-chan struct{}, err error) {
+	p := c.p
+	tick := time.NewTicker(max(p.grace/50, time.Millisecond))
+	defer tick.Stop()
+	left, next := time.Now(), p.grace
+	for p.req.StandsStill != nil {
+		select {
+		case <-settled:
+			return
+		case <-p.faulted:
+			c.waitOrGrace(settled)
+			return
+		case <-p.base.Done():
+			c.waitOrGrace(settled)
+			return
+		case <-tick.C:
+		}
+		if over := time.Since(left); over >= next && c.isIdle(left) {
+			saved, _ := p.saveAny(err, "in the flow's error")
+			p.req.StandsStill(over, saved)
+			next = over + min(over, time.Hour)
+		}
+	}
+	c.waitOrGrace(settled)
 }
 
 // waitOrGrace waits for done. After a fault it first waits for the calls in flight, however

@@ -257,7 +257,7 @@ func (p *pass) do(body func(Ctx) ([]byte, error)) journal.PassResult {
 	if p.stoppedClean(done) && !end.returned && p.ending.next == nil {
 		p.crew.waitParked(settled)
 	} else {
-		p.crew.waitOrGrace(settled)
+		p.crew.waitLeft(settled, end.err)
 	}
 	p.mu.Lock()
 	p.closeLocked()

@@ -199,7 +199,19 @@ func (p *pass) request(k *keeper, now time.Time) journal.PassRequest {
 		Limits:          o.history,
 		Observe:         p.e.observer(),
 		Hooks:           p.e.hooksOf(),
+		StandsStill:     p.warnStandsStill,
 	}
+}
+
+// warnStandsStill logs that a Go branch keeps a pass whose body is over from ending. Nothing
+// else tells of it: the run reads as running, and the error of its body is not saved yet.
+func (p *pass) warnStandsStill(over time.Duration, err *journal.SavedError) {
+	args := []any{"run", p.id, "flow", p.c.Row.Flow, "over_for", over}
+	if err != nil {
+		args = append(args, "err", err.Msg)
+	}
+	p.e.logf(slog.LevelWarn, "the body of the flow is over, but a Go branch of it stands still, so the run cannot end and keeps its slot: "+
+		"the branch computes, or waits for what the body never gave it, such as a channel that was not closed. If it is blocked, cancel the run", args...)
 }
 
 // codesOf keeps a nil table a nil interface.
